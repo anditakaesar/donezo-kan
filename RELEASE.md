@@ -1,0 +1,74 @@
+# Release Notes
+
+## v0.1.0 (2026-12-28)
+
+Initial release of **Donezo Kanban** — a self-hosted, multi-user, offline-first Kanban web application compiled into a single Go binary (embedded Vite/React SPA + REST API + multiplexed WebSockets) backed by PostgreSQL 18.
+
+---
+
+### Highlights
+
+#### Core Kanban & Offline-First Sync Engine
+- **Projects & Boards**: Multi-project organization with drag-and-drop lists and cards (`@dnd-kit`), Markdown descriptions and comments (sanitized, raw HTML disabled), checklists (`task_lists` and `tasks`), color labels, assignees, search/filtering, and live in-app notifications (assignments, comments, `@mentions`, due-soon reminders, and board invites).
+- **Offline-First Sync Architecture**:
+  - Client-generated UUID primary keys for all offline-creatable entities.
+  - Packed 64-bit Hybrid Logical Clocks (HLC) with server-side future-skew clamping (`<= serverNow + 5s`), per-field LWW on scalars, LWW-Element-Set on `card_labels`/`card_assignees`, and delete-wins tombstones.
+  - Fractional positioning (`DefaultGap = 65536`) with transparent rebalancing without bumping `placement_hlc`.
+  - Per-user IndexedDB (`kanban_sync_{userId}`), Web Locks leader election, `BroadcastChannel` multi-tab coordination, atomic flicker-free outbox commits, and `410 Gone` snapshot resync preserving queued offline edits.
+  - Non-destructive `401` handling: pauses sync and prompts inline password or SSO re-authentication when unsynced local ops exist.
+- **Multiplexed Real-Time Sync**: Single `GET /ws` WebSocket per leader tab backed by PostgreSQL wake-up-only `LISTEN/NOTIFY` (`board_events`, `control_events`, `notification_events`) — no Redis or NATS required.
+
+#### Extended Workflow Features
+- **Archived Cards**: Soft-archive cards off the main board, browse/search them in the Archived Cards drawer with read-only detail views, and restore them in one click.
+- **Timeline / Gantt View**: Toggle between Kanban Board and Timeline views to visualize cards with `start_date` and `due_date` across Day, Week, and Month zoom levels alongside an unscheduled-cards sidebar.
+- **Card Action History**: Append-only per-card audit trail tracking creations, list moves, comments, field/date edits, labels, assignees, checklists, archive/restore events, and attachment changes with category filters and pagination.
+- **File Attachments (Online-Only REST)**:
+  - Pluggable **Local Volume** (`STORAGE_BACKEND=local`) and **S3-compatible object storage** (`STORAGE_BACKEND=s3`, pure Go stdlib AWS SigV4 with short-lived presigned GET URLs).
+  - Enforces extension + magic-byte allowlisting, safe raster previews + lightbox (`PNG`, `JPEG`, `WebP`, `GIF`), configurable size and per-card caps, streaming SHA-256 verification, and GC blob cleanup.
+- **Custom Field Groups**: Offline-first custom field groups on cards with drag-and-drop group ordering, free-text fields, `Show on front of card` card-face badges, and board-scoped **copy-on-attach Base Group templates**.
+
+#### Authentication, OIDC SSO & Access Control
+- **Local Auth & Account Management**: Argon2id password hashing (OWASP baseline, timing-safe dummy verification), 32-byte CSPRNG opaque SHA-256 hashed session cookies (`__Host-kanban_session`), invite-only onboarding (`ALLOW_OPEN_SIGNUP=false` default), single-use invite and password-reset tokens (no mandatory SMTP), and a self-service Account page (profile, password rotation, active device session management, notification preferences).
+- **OpenID Connect (OIDC) SSO**: Pure Go stdlib OIDC Discovery, Authorization Code + PKCE (`S256`), JWKS cryptographic verification (`RS256/384/512`, `PS256/384/512`, `ES256/384/512`, `EdDSA`), `/userinfo` fallback, confidential and public PKCE-only clients, JIT provisioning & verified-email linking, group allowlist & admin group sync, optional local-login disable, and optional RP-Initiated Logout.
+- **Hierarchical RBAC & Live Revocation**: `project_members` (`owner`/`admin` inherit board `owner`; regular members require explicit `board_members` rows). `users.is_admin` manages instance users only and never bypasses private project/board RBAC. Role changes, membership removals, deactivations, and session revocations immediately push `control_events` to evict active WebSockets.
+
+#### Security & Hardening
+- Layered CSRF protection (`Sec-Fetch-Site` + strict `Origin` match + `X-CSRF-Protection: 1`) and strict `GET /ws` `Origin` verification.
+- Strict security headers (CSP including `object-src 'none'` and dynamic `S3_PUBLIC_ENDPOINT` `img-src`, HSTS, `Referrer-Policy: no-referrer` on auth paths) and composite `(id, board_id)` database foreign keys.
+- Full-stack defensive security audit completed ([`docs/security-audit.md`](docs/security-audit.md)) with all findings remediated prior to release:
+  - O(1) memory streaming RFC 8259 JSON attachment validator with nesting depth cap.
+  - Canonical parent-to-child share-lock guards preventing mutations to comments, task lists, and tasks on archived cards.
+  - Strict OIDC `/userinfo` `sub` validation (OIDC Core §5.3.4) and fail-closed group resolution.
+  - Non-redirecting `S3Store` HTTP client and upload-route-aware `deploy/Caddyfile` body limits.
+  - RFC 5987 `Content-Disposition` encoding, dedicated per-IP SSO rate limiter (`SSO_RATE_LIMIT_PER_MIN`), and local `.tmp` upload staging with startup stale-file cleanup.
+
+---
+
+### Database Migrations Included
+
+Embedded via `goose` (applied automatically on server startup or via `./bin/kanban-server migrate`):
+
+1. `00001_initial_schema.sql` — Core users, sessions, tokens, projects, boards, sync entities, events, and notifications.
+2. `00002_due_soon_and_gc_indexes.sql` — Due-soon reminder deduplication and GC retention indexes.
+3. `00003_archived_cards_and_start_date.sql` — Card soft-archiving (`archived_at`) and `start_date` for Timeline view.
+4. `00004_card_activities.sql` — Append-only card action history (`card_activities`).
+5. `00005_card_attachments.sql` — Card attachments metadata and deferred blob deletion queue (`pending_blob_deletions`).
+6. `00006_custom_field_groups.sql` — Base custom field group templates, card custom field groups, and custom fields.
+7. `00007_sso_identities.sql` — OIDC `user_identities` and single-use `sso_auth_states`.
+
+---
+
+### Deployment & Quick Start
+
+- **Prerequisites**: PostgreSQL 18 (`postgres:18-alpine`), Go 1.27+, and Node.js 22+ (for building from source).
+- **Single-Binary Build**:
+  ```bash
+  make build
+  # Produces ./bin/kanban-server with embedded SPA and SQL migrations
+  ```
+- **Container Build**:
+  ```bash
+  docker build -f deploy/Dockerfile -t donezo-kanban:v0.1.0 .
+  ```
+- **Health & Observability**: `GET /healthz`, `GET /readyz`, and loopback Prometheus `GET /metrics` (`METRICS_ADDR`, default `127.0.0.1:9090`).
+- See [`README.md`](README.md) and [`.env.example`](.env.example) for the complete configuration reference, Caddy reverse proxy setup, and backup/restore runbook.
