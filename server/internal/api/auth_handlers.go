@@ -12,6 +12,7 @@ import (
 	"donezo-kanban/server/internal/auth"
 	"donezo-kanban/server/internal/crypto"
 	"donezo-kanban/server/internal/sso"
+	"donezo-kanban/server/internal/version"
 )
 
 type authHandlers struct {
@@ -252,6 +253,7 @@ func (h *authHandlers) handleGetMe(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusOK, map[string]any{
 		"user":        principal.User,
 		"preferences": prefs,
+		"version":     version.Current(),
 	})
 }
 

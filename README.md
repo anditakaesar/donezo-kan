@@ -130,7 +130,8 @@ Register `<APP_ORIGIN>/api/auth/sso/callback` (or your `SSO_REDIRECT_URL`) as an
 ### Build Single Binary (Embedded SPA + Migrations)
 ```bash
 make build
-# Produces ./bin/kanban-server
+# Produces ./bin/kanban-server (injects release version from exact git tag or VERSION)
+./bin/kanban-server version
 ```
 
 ### Lint & Test Suites

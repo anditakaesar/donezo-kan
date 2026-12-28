@@ -76,6 +76,7 @@ export function AccountPage({
   preferences,
   sso,
   localLoginEnabled,
+  appVersion,
   onUserUpdated,
   onPreferencesUpdated,
   onSignOutAndWipe,
@@ -85,6 +86,7 @@ export function AccountPage({
   preferences: UserPreferences | null;
   sso: SSOStatus;
   localLoginEnabled: boolean;
+  appVersion: string;
   onUserUpdated: (user: User) => void;
   onPreferencesUpdated: (prefs: UserPreferences) => void;
   onSignOutAndWipe: () => Promise<void>;
@@ -135,6 +137,16 @@ export function AccountPage({
                   </button>
                 );
               })}
+            </div>
+            <div className="border-t border-border-light bg-surface-subtle px-4 py-2.5 flex items-center justify-between gap-2">
+              <span className="text-[11px] font-medium text-text-muted">Version</span>
+              <span
+                data-testid="app-version"
+                className="font-mono text-[11px] font-semibold text-text-primary"
+                title={`Donezo Kanban ${appVersion}`}
+              >
+                {appVersion}
+              </span>
             </div>
           </nav>
 

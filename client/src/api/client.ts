@@ -156,8 +156,8 @@ export class ApiClient {
     return this.request<{ ok: boolean }>('POST', '/api/auth/password-reset/confirm', input);
   }
 
-  getMe(): Promise<{ user: User; preferences: UserPreferences }> {
-    return this.request<{ user: User; preferences: UserPreferences }>('GET', '/api/me');
+  getMe(): Promise<{ user: User; preferences: UserPreferences; version?: string }> {
+    return this.request<{ user: User; preferences: UserPreferences; version?: string }>('GET', '/api/me');
   }
 
   updateMe(input: { name: string }): Promise<{ user: User }> {

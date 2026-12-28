@@ -48,6 +48,11 @@ export default function App() {
   const [ssoStatus, setSsoStatus] = useState<SSOStatus>({ enabled: false });
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [preferences, setPreferences] = useState<UserPreferences | null>(null);
+  const [appVersion, setAppVersion] = useState<string>(() =>
+    typeof __APP_VERSION__ === 'string' && __APP_VERSION__.trim() !== ''
+      ? __APP_VERSION__.trim()
+      : 'dev',
+  );
 
   const [engine, setEngine] = useState<SyncEngine | null>(null);
   const syncStatus = useSyncEngineStatus(engine);
@@ -95,7 +100,12 @@ export default function App() {
     void defaultApiClient
       .getMe()
       .then((res) => {
-        if (!cancelled) setPreferences(res.preferences);
+        if (!cancelled) {
+          setPreferences(res.preferences);
+          if (typeof res.version === 'string' && res.version.trim() !== '') {
+            setAppVersion(res.version.trim());
+          }
+        }
       })
       .catch(() => {});
 
@@ -320,6 +330,7 @@ export default function App() {
             preferences={preferences}
             sso={ssoStatus}
             localLoginEnabled={localLoginEnabled}
+            appVersion={appVersion}
             onUserUpdated={setCurrentUser}
             onPreferencesUpdated={setPreferences}
             onSignOutAndWipe={handleSignOutAndWipe}

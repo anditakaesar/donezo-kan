@@ -16,6 +16,7 @@ import (
 	"donezo-kanban/server/internal/auth"
 	"donezo-kanban/server/internal/config"
 	"donezo-kanban/server/internal/db"
+	"donezo-kanban/server/internal/version"
 )
 
 func TestAuthHTTPFlowAndSecurityBoundaries(t *testing.T) {
@@ -165,6 +166,7 @@ func TestAuthHTTPFlowAndSecurityBoundaries(t *testing.T) {
 
 	resp = doJSON(memberClient, http.MethodGet, "/api/me", nil, false)
 	var meBody struct {
+		Version     string `json:"version"`
 		Preferences struct {
 			SubscribeToOwnCards bool   `json:"subscribeToOwnCards"`
 			Locale              string `json:"locale"`
@@ -172,8 +174,8 @@ func TestAuthHTTPFlowAndSecurityBoundaries(t *testing.T) {
 	}
 	_ = json.NewDecoder(resp.Body).Decode(&meBody)
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || meBody.Preferences.SubscribeToOwnCards || meBody.Preferences.Locale != "en-GB" {
-		t.Fatalf("GET /api/me unexpected response: status=%d body=%+v", resp.StatusCode, meBody)
+	if resp.StatusCode != http.StatusOK || meBody.Preferences.SubscribeToOwnCards || meBody.Preferences.Locale != "en-GB" || meBody.Version != version.Current() {
+		t.Fatalf("GET /api/me unexpected response: status=%d body=%+v wantVersion=%q", resp.StatusCode, meBody, version.Current())
 	}
 
 	// 8. Logout invalidates session cookie.

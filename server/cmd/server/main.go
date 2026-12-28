@@ -27,10 +27,19 @@ import (
 	"donezo-kanban/server/internal/sso"
 	"donezo-kanban/server/internal/storage"
 	"donezo-kanban/server/internal/sync"
+	"donezo-kanban/server/internal/version"
 	"donezo-kanban/server/internal/web"
 )
 
 func main() {
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "version", "--version", "-version", "-v":
+			fmt.Println(version.Current())
+			return
+		}
+	}
+
 	cfg, err := config.LoadFromEnv()
 	if err != nil {
 		slog.Error("failed to load configuration", "error", err)
@@ -180,7 +189,7 @@ func main() {
 
 	errCh := make(chan error, 1)
 	go func() {
-		logger.Info("server listening", "addr", cfg.ListenAddr, "appOrigin", cfg.AppOrigin)
+		logger.Info("server listening", "addr", cfg.ListenAddr, "appOrigin", cfg.AppOrigin, "version", version.Current())
 		errCh <- srv.ListenAndServe()
 	}()
 

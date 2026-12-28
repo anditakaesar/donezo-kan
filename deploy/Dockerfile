@@ -2,21 +2,29 @@
 
 # --- Stage 1: Build Vite + React + TypeScript + Tailwind v4 SPA ---
 FROM node:22-alpine AS client-builder
+ARG VERSION=
 WORKDIR /src/client
+COPY VERSION /src/VERSION
 COPY client/package.json client/package-lock.json ./
 RUN npm ci
 COPY client/ ./
-RUN npm run build
+RUN APP_VERSION="${VERSION:-$(tr -d '[:space:]' < /src/VERSION)}" \
+    && VITE_APP_VERSION="${APP_VERSION}" npm run build
 
 # --- Stage 2: Build Single Static Go Binary with Embedded SPA & Migrations ---
 FROM golang:1.27-alpine AS server-builder
+ARG VERSION=
 WORKDIR /src/server
+COPY VERSION /src/VERSION
 COPY server/go.mod server/go.sum ./
 RUN go mod download
 COPY server/ ./
 RUN rm -rf internal/web/dist && mkdir -p internal/web/dist
 COPY --from=client-builder /src/client/dist/ ./internal/web/dist/
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/kanban-server ./cmd/server
+RUN APP_VERSION="${VERSION:-$(tr -d '[:space:]' < /src/VERSION)}" \
+    && CGO_ENABLED=0 GOOS=linux go build -trimpath \
+       -ldflags="-s -w -X donezo-kanban/server/internal/version.Version=${APP_VERSION}" \
+       -o /out/kanban-server ./cmd/server
 
 # --- Stage 3: Minimal Non-Root Runtime Image ---
 FROM alpine:3.21
