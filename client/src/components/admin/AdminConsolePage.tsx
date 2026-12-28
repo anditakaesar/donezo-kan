@@ -125,15 +125,15 @@ export function AdminConsolePage({ currentUser }: { currentUser: User }) {
     <div className="min-h-[calc(100vh-52px)] bg-bg-projects px-4 sm:px-8 py-8">
       <div className="max-w-5xl mx-auto space-y-6">
         <div>
-          <h1 className="text-2xl font-bold text-text-inverse">Instance Administration</h1>
-          <p className="mt-1 text-xs text-text-inverse-muted">
+          <h1 className="text-2xl font-bold text-text-projects">Instance Administration</h1>
+          <p className="mt-1 text-xs text-text-projects-muted">
             Provision invite-only accounts, issue single-use password reset links, and manage user
             status. Instance admins do not bypass private board RBAC.
           </p>
         </div>
 
         {error && (
-          <div className="border border-red-400/40 bg-red-950/60 px-4 py-3 text-xs text-red-100 shadow-block-xs">
+          <div className="border border-red-300 bg-red-50 px-4 py-3 text-xs text-red-800 shadow-block-xs">
             {error}
           </div>
         )}
@@ -152,7 +152,7 @@ export function AdminConsolePage({ currentUser }: { currentUser: User }) {
               onChange={(e) => setInviteEmail(e.target.value)}
               placeholder="new.teammate@company.com"
               required
-              className="flex-1 h-9 border border-border-light bg-white px-3 text-xs text-text-primary placeholder:text-text-muted focus:border-brand-action focus:outline-none focus:ring-2 focus:ring-brand-action/20 shadow-block-xs"
+              className="flex-1 h-9 border border-border-light bg-surface-modal px-3 text-xs text-text-primary placeholder:text-text-muted focus:border-brand-action focus:outline-none focus:ring-2 focus:ring-brand-action/20 shadow-block-xs"
             />
             <button
               type="submit"
@@ -177,7 +177,7 @@ export function AdminConsolePage({ currentUser }: { currentUser: User }) {
               <button
                 type="button"
                 onClick={handleCopyInvite}
-                className="h-8 inline-flex items-center justify-center gap-1.5 border border-teal-300 bg-white px-3 text-xs font-medium text-teal-900 hover:bg-teal-50 cursor-pointer shrink-0 shadow-block-xs"
+                className="h-8 inline-flex items-center justify-center gap-1.5 border border-teal-300 bg-surface-modal px-3 text-xs font-medium text-teal-900 hover:bg-teal-50 cursor-pointer shrink-0 shadow-block-xs"
               >
                 {copiedInvite ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
                 {copiedInvite ? 'Copied' : 'Copy link'}
@@ -195,7 +195,7 @@ export function AdminConsolePage({ currentUser }: { currentUser: User }) {
             <button
               type="button"
               onClick={() => void copyText(issuedResetFallback.url)}
-              className="h-8 inline-flex items-center justify-center border border-blue-300 bg-white px-3 text-xs font-medium text-blue-900 hover:bg-blue-100 cursor-pointer shrink-0 shadow-block-xs"
+              className="h-8 inline-flex items-center justify-center border border-blue-300 bg-surface-modal px-3 text-xs font-medium text-blue-900 hover:bg-blue-100 cursor-pointer shrink-0 shadow-block-xs"
             >
               Copy
             </button>
@@ -218,7 +218,7 @@ export function AdminConsolePage({ currentUser }: { currentUser: User }) {
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Filter users by name or email..."
-                className="w-full h-9 border border-border-light bg-white pl-8 pr-3 text-xs text-text-primary placeholder:text-text-muted focus:border-brand-action focus:outline-none shadow-block-xs"
+                className="w-full h-9 border border-border-light bg-surface-modal pl-8 pr-3 text-xs text-text-primary placeholder:text-text-muted focus:border-brand-action focus:outline-none shadow-block-xs"
               />
             </div>
           </div>
@@ -310,7 +310,7 @@ export function AdminConsolePage({ currentUser }: { currentUser: User }) {
                                   className={`h-8 inline-flex items-center justify-center border px-3 text-xs font-medium cursor-pointer disabled:opacity-50 shadow-block-xs ${
                                     copiedReset
                                       ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
-                                      : 'border-border-light bg-white text-text-primary hover:bg-surface-hover'
+                                      : 'border-border-light bg-surface-modal text-text-primary hover:bg-surface-hover'
                                   }`}
                                 >
                                   {copiedReset ? '✓ Reset link copied (1h)' : 'Copy reset link'}
@@ -323,7 +323,7 @@ export function AdminConsolePage({ currentUser }: { currentUser: User }) {
                                 className={`h-8 inline-flex items-center justify-center gap-1.5 border px-3 text-xs font-medium cursor-pointer disabled:opacity-50 shadow-block-xs ${
                                   u.isDeactivated
                                     ? 'bg-brand-primary border-brand-primary-hover text-white hover:bg-brand-primary-hover'
-                                    : 'border-border-light bg-white text-text-primary hover:border-red-300 hover:bg-red-50 hover:text-red-700'
+                                    : 'border-border-light bg-surface-modal text-text-primary hover:border-red-300 hover:bg-red-50 hover:text-red-700'
                                 }`}
                               >
                                 {u.isDeactivated ? (

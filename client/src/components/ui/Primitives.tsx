@@ -4,7 +4,15 @@ import type { SyncEngineStatus } from '../../sync/SyncEngine';
 import type { SyncNotice } from '../../types/sync';
 import { getAvatarColor, getInitials } from '../../ui/presets';
 
-export function BrandLogo({ size = 'md', showWordmark = true }: { size?: 'sm' | 'md' | 'lg'; showWordmark?: boolean }) {
+export function BrandLogo({
+  size = 'md',
+  showWordmark = true,
+  hideWordmarkOnNarrow = false,
+}: {
+  size?: 'sm' | 'md' | 'lg';
+  showWordmark?: boolean;
+  hideWordmarkOnNarrow?: boolean;
+}) {
   const box = size === 'lg' ? 'h-11 w-11' : size === 'sm' ? 'h-7 w-7' : 'h-8 w-8';
   const textSize = size === 'lg' ? 'text-xl' : 'text-[15px]';
   return (
@@ -15,12 +23,18 @@ export function BrandLogo({ size = 'md', showWordmark = true }: { size?: 'sm' | 
       >
         <svg viewBox="0 0 24 24" className="w-5 h-5" fill="none">
           <rect x="4" y="5" width="3.5" height="14" fill="#FFFFFF" />
-          <rect x="10.25" y="5" width="3.5" height="9.5" fill="#4FD1C5" />
+          <rect x="10.25" y="5" width="3.5" height="9.5" fill="var(--color-brand-accent)" />
           <rect x="16.5" y="5" width="3.5" height="12" fill="#FFFFFF" />
         </svg>
       </div>
       {showWordmark && (
-        <span className={`${textSize} font-bold tracking-tight text-text-inverse`}>Donezo</span>
+        <span
+          className={`${textSize} font-bold tracking-tight text-text-inverse ${
+            hideWordmarkOnNarrow ? 'hidden min-[375px]:inline' : ''
+          }`}
+        >
+          Donezo
+        </span>
       )}
     </div>
   );
@@ -187,7 +201,7 @@ export function SyncStatusPill({
       )}
       <span className="leading-none whitespace-nowrap">{label}</span>
       {(isOffline || isSyncing) && (
-        <span className="hidden md:inline text-[11px] opacity-75 leading-none whitespace-nowrap">
+        <span className="hidden lg:inline text-[11px] opacity-75 leading-none whitespace-nowrap">
           · {roleHint}
         </span>
       )}

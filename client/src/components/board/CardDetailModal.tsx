@@ -210,7 +210,7 @@ function SortableTaskRow({
               }
             }}
             autoFocus
-            className="flex-1 min-w-[140px] h-7 border border-brand-action bg-white px-2 text-xs text-text-primary focus:outline-none"
+            className="flex-1 min-w-[140px] h-7 border border-brand-action bg-surface-modal px-2 text-xs text-text-primary focus:outline-none"
           />
         ) : (
           <span
@@ -246,7 +246,7 @@ function SortableTaskRow({
               type="button"
               title="Assign board member to task"
               onClick={() => setMenu((m) => (m === 'assignee' ? 'none' : 'assignee'))}
-              className="h-7 w-7 inline-flex items-center justify-center border border-transparent hover:border-border-light hover:bg-white text-text-secondary hover:text-text-primary cursor-pointer"
+              className="h-7 w-7 inline-flex items-center justify-center border border-transparent hover:border-border-light hover:bg-surface-modal text-text-secondary hover:text-text-primary cursor-pointer"
             >
               <UserPlus className="h-3.5 w-3.5" />
             </button>
@@ -257,7 +257,7 @@ function SortableTaskRow({
                 setLinkSearch('');
                 setMenu((m) => (m === 'link' ? 'none' : 'link'));
               }}
-              className="h-7 w-7 inline-flex items-center justify-center border border-transparent hover:border-border-light hover:bg-white text-text-secondary hover:text-text-primary cursor-pointer"
+              className="h-7 w-7 inline-flex items-center justify-center border border-transparent hover:border-border-light hover:bg-surface-modal text-text-secondary hover:text-text-primary cursor-pointer"
             >
               <Link2 className="h-3.5 w-3.5" />
             </button>
@@ -287,7 +287,7 @@ function SortableTaskRow({
 
       {/* Task Assignee Popover */}
       {menu === 'assignee' && canWrite && (
-        <div className="absolute right-0 top-full mt-1 w-56 bg-white shadow-block-lg border border-border-light p-2 z-30">
+        <div className="absolute right-0 top-full mt-1 w-56 bg-surface-modal shadow-block-lg border border-border-light p-2 z-30">
           <div className="flex items-center justify-between px-1.5 pb-1.5 border-b border-border-light mb-1">
             <span className="text-[11px] font-semibold text-text-primary">Task Assignee</span>
             <button
@@ -337,7 +337,7 @@ function SortableTaskRow({
 
       {/* Same-Board Linked Card Popover */}
       {menu === 'link' && canWrite && (
-        <div className="absolute right-0 top-full mt-1 w-64 bg-white shadow-block-lg border border-border-light p-2 z-30">
+        <div className="absolute right-0 top-full mt-1 w-64 bg-surface-modal shadow-block-lg border border-border-light p-2 z-30">
           <div className="flex items-center justify-between px-1.5 pb-1.5 border-b border-border-light mb-1.5">
             <span className="text-[11px] font-semibold text-text-primary">Link Same-Board Card</span>
             <button
@@ -582,7 +582,7 @@ function SortableChecklistBlock({
                 }}
                 placeholder="Add a task..."
                 autoFocus
-                className="flex-1 h-8 border border-brand-action bg-white px-2.5 text-xs text-text-primary focus:outline-none shadow-block-xs"
+                className="flex-1 h-8 border border-brand-action bg-surface-modal px-2.5 text-xs text-text-primary focus:outline-none shadow-block-xs"
               />
               <button
                 type="submit"
@@ -1345,10 +1345,10 @@ export function CardDetailModal({
 
                 {editingDesc && canWrite ? (
                   <div className="space-y-2.5">
-                    <div className="border border-slate-300 overflow-hidden bg-white shadow-block-xs">
+                    <div className="border border-slate-300 overflow-hidden bg-surface-modal shadow-block-xs">
                       {/* Editor Chrome: Write | Preview + Markdown Toolbar — all h-7 */}
                       <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 bg-surface-subtle border-b border-border-light">
-                        <div className="inline-flex bg-white border border-border-light">
+                        <div className="inline-flex bg-surface-modal border border-border-light">
                           <button
                             type="button"
                             onClick={() => setDescTab('write')}
@@ -1391,7 +1391,7 @@ export function CardDetailModal({
                                 key={btn.label}
                                 type="button"
                                 onClick={btn.fn}
-                                className="h-7 min-w-[28px] inline-flex items-center justify-center border border-border-light bg-white px-2 text-[11px] font-medium text-text-primary hover:bg-surface-hover cursor-pointer"
+                                className="h-7 min-w-[28px] inline-flex items-center justify-center border border-border-light bg-surface-modal px-2 text-[11px] font-medium text-text-primary hover:bg-surface-hover cursor-pointer"
                               >
                                 {btn.label}
                               </button>
@@ -1609,7 +1609,7 @@ export function CardDetailModal({
                           value={commentDraft}
                           onChange={(e) => setCommentDraft(e.target.value)}
                           placeholder="Write a comment (Markdown supported, use @email to mention)..."
-                          className="w-full border border-border-light bg-white px-3 py-2 text-xs text-text-primary placeholder:text-text-muted focus:border-brand-action focus:outline-none focus:ring-2 focus:ring-brand-action/20 resize-y shadow-block-xs"
+                          className="w-full border border-border-light bg-surface-modal px-3 py-2 text-xs text-text-primary placeholder:text-text-muted focus:border-brand-action focus:outline-none focus:ring-2 focus:ring-brand-action/20 resize-y shadow-block-xs"
                         />
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-[11px] text-text-muted">
@@ -1665,7 +1665,7 @@ export function CardDetailModal({
                                     value={editingCommentBody}
                                     onChange={(e) => setEditingCommentBody(e.target.value)}
                                     autoFocus
-                                    className="w-full border border-brand-action bg-white p-2 text-xs text-text-primary focus:outline-none"
+                                    className="w-full border border-brand-action bg-surface-modal p-2 text-xs text-text-primary focus:outline-none"
                                   />
                                   <div className="flex items-center gap-2">
                                     <button
@@ -1678,7 +1678,7 @@ export function CardDetailModal({
                                     <button
                                       type="button"
                                       onClick={() => setEditingCommentId(null)}
-                                      className="h-8 inline-flex items-center justify-center border border-border-light bg-white px-3 text-xs font-medium text-text-secondary hover:bg-surface-hover cursor-pointer"
+                                      className="h-8 inline-flex items-center justify-center border border-border-light bg-surface-modal px-3 text-xs font-medium text-text-secondary hover:bg-surface-hover cursor-pointer"
                                     >
                                       Cancel
                                     </button>
@@ -1698,7 +1698,7 @@ export function CardDetailModal({
                                             setEditingCommentId(cm.id);
                                             setEditingCommentBody(cm.body);
                                           }}
-                                          className="h-7 inline-flex items-center justify-center border border-border-light bg-white px-2.5 text-[11px] font-medium text-text-secondary hover:bg-surface-hover hover:text-text-primary cursor-pointer"
+                                          className="h-7 inline-flex items-center justify-center border border-border-light bg-surface-modal px-2.5 text-[11px] font-medium text-text-secondary hover:bg-surface-hover hover:text-text-primary cursor-pointer"
                                         >
                                           Edit
                                         </button>
@@ -1709,7 +1709,7 @@ export function CardDetailModal({
                                           onClick={() =>
                                             void enqueueOp('COMMENT_DELETED', { commentId: cm.id })
                                           }
-                                          className="h-7 inline-flex items-center justify-center border border-border-light bg-white px-2.5 text-[11px] font-medium text-text-secondary hover:border-red-200 hover:bg-red-50 hover:text-status-danger cursor-pointer"
+                                          className="h-7 inline-flex items-center justify-center border border-border-light bg-surface-modal px-2.5 text-[11px] font-medium text-text-secondary hover:border-red-200 hover:bg-red-50 hover:text-status-danger cursor-pointer"
                                         >
                                           Delete
                                         </button>
@@ -1780,7 +1780,7 @@ export function CardDetailModal({
                         <button
                           type="button"
                           onClick={() => void loadActivities({ category: activityCategory })}
-                          className="h-8 inline-flex items-center justify-center border border-red-200 bg-white px-3 text-xs font-medium text-status-danger hover:bg-red-50 cursor-pointer shrink-0"
+                          className="h-8 inline-flex items-center justify-center border border-red-200 bg-surface-modal px-3 text-xs font-medium text-status-danger hover:bg-red-50 cursor-pointer shrink-0"
                         >
                           Retry
                         </button>
@@ -1855,7 +1855,7 @@ export function CardDetailModal({
                                   category: activityCategory,
                                 })
                               }
-                              className="h-8 inline-flex items-center justify-center border border-border-light bg-white px-4 text-xs font-medium text-text-secondary hover:bg-surface-hover hover:text-text-primary disabled:opacity-50 cursor-pointer shadow-block-xs"
+                              className="h-8 inline-flex items-center justify-center border border-border-light bg-surface-modal px-4 text-xs font-medium text-text-secondary hover:bg-surface-hover hover:text-text-primary disabled:opacity-50 cursor-pointer shadow-block-xs"
                             >
                               {activitiesLoadingMore ? 'Loading...' : 'Load older actions'}
                             </button>
@@ -1969,7 +1969,7 @@ export function CardDetailModal({
 
                     {/* POPOVERS — all inputs & actions unified to h-8 */}
                     {popover === 'members' && (
-                      <div className="mt-2 bg-white shadow-block-lg border border-border-light p-3 space-y-2 z-20">
+                      <div className="mt-2 bg-surface-modal shadow-block-lg border border-border-light p-3 space-y-2 z-20">
                         <div className="flex items-center justify-between">
                           <div>
                             <p className="text-xs font-semibold text-text-primary">Assignees</p>
@@ -2018,7 +2018,7 @@ export function CardDetailModal({
                     )}
 
                     {popover === 'labels' && (
-                      <div className="mt-2 bg-white shadow-block-lg border border-border-light p-3 space-y-2.5 z-20">
+                      <div className="mt-2 bg-surface-modal shadow-block-lg border border-border-light p-3 space-y-2.5 z-20">
                         <div className="flex items-center justify-between">
                           <p className="text-xs font-semibold text-text-primary">Labels</p>
                           <button
@@ -2148,7 +2148,7 @@ export function CardDetailModal({
                     {popover === 'dueDate' && (
                       <form
                         onSubmit={handleSaveDueDate}
-                        className="mt-2 bg-white shadow-block-lg border border-border-light p-3 space-y-2.5 z-20"
+                        className="mt-2 bg-surface-modal shadow-block-lg border border-border-light p-3 space-y-2.5 z-20"
                       >
                         <div className="flex items-center justify-between">
                           <p className="text-xs font-semibold text-text-primary">Card Dates</p>
@@ -2263,7 +2263,7 @@ export function CardDetailModal({
                     {popover === 'taskList' && (
                       <form
                         onSubmit={handleAddTaskList}
-                        className="mt-2 bg-white shadow-block-lg border border-border-light p-3 space-y-2.5 z-20"
+                        className="mt-2 bg-surface-modal shadow-block-lg border border-border-light p-3 space-y-2.5 z-20"
                       >
                         <div className="flex items-center justify-between">
                           <p className="text-xs font-semibold text-text-primary">Add Task List</p>
@@ -2324,7 +2324,7 @@ export function CardDetailModal({
                             setNewCustomGroupTitle('');
                             setPopover('none');
                           }}
-                          className="mt-2 bg-white shadow-block-lg border border-border-light p-3 space-y-2.5 z-20"
+                          className="mt-2 bg-surface-modal shadow-block-lg border border-border-light p-3 space-y-2.5 z-20"
                         >
                           <div className="flex items-center justify-between">
                             <p className="text-xs font-semibold text-text-primary">
@@ -2367,7 +2367,7 @@ export function CardDetailModal({
                                   setNewCustomGroupTitle(found.name);
                                 }
                               }}
-                              className="w-full h-8 border border-border-light bg-white px-2 text-xs text-text-primary focus:border-brand-action focus:outline-none"
+                              className="w-full h-8 border border-border-light bg-surface-modal px-2 text-xs text-text-primary focus:border-brand-action focus:outline-none"
                             >
                               <option value="">Without base group</option>
                               {baseGroups.map((bg) => (

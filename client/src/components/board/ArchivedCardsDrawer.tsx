@@ -238,7 +238,7 @@ export function ArchivedCardsDrawer({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-xl h-full bg-white border-l border-border-light shadow-block-lg flex flex-col">
+      <div className="w-full max-w-xl h-full bg-surface-modal border-l border-border-light shadow-block-lg flex flex-col">
         {/* Header */}
         <div className="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-border-light bg-surface-subtle shrink-0">
           <div className="flex items-center gap-2 min-w-0">
@@ -246,7 +246,7 @@ export function ArchivedCardsDrawer({
               <button
                 type="button"
                 onClick={() => setSelectedCardId(null)}
-                className="h-8 px-2.5 inline-flex items-center gap-1.5 border border-border-light bg-white hover:bg-surface-hover text-xs font-medium text-text-primary cursor-pointer shadow-block-xs"
+                className="h-8 px-2.5 inline-flex items-center gap-1.5 border border-border-light bg-surface-modal hover:bg-surface-hover text-xs font-medium text-text-primary cursor-pointer shadow-block-xs"
               >
                 <ArrowLeft className="h-3.5 w-3.5" /> Back
               </button>
@@ -268,7 +268,7 @@ export function ArchivedCardsDrawer({
             type="button"
             onClick={onClose}
             aria-label="Close archived cards drawer"
-            className="h-8 w-8 inline-flex items-center justify-center border border-border-light bg-white text-text-secondary hover:bg-surface-hover hover:text-text-primary cursor-pointer shadow-block-xs"
+            className="h-8 w-8 inline-flex items-center justify-center border border-border-light bg-surface-modal text-text-secondary hover:bg-surface-hover hover:text-text-primary cursor-pointer shadow-block-xs"
           >
             <X className="h-4 w-4" />
           </button>
@@ -533,7 +533,7 @@ export function ArchivedCardsDrawer({
                               [detail.card.id]: e.target.value,
                             }))
                           }
-                          className="w-full h-9 border border-border-light bg-white px-2.5 text-xs text-text-primary focus:border-brand-action focus:outline-none"
+                          className="w-full h-9 border border-border-light bg-surface-modal px-2.5 text-xs text-text-primary focus:border-brand-action focus:outline-none"
                         >
                           {board.lists.map((l) => (
                             <option key={l.id} value={l.id}>
@@ -584,7 +584,7 @@ export function ArchivedCardsDrawer({
         ) : (
           /* ARCHIVED LIST VIEW */
           <>
-            <div className="px-5 py-3 border-b border-border-light bg-white shrink-0">
+            <div className="px-5 py-3 border-b border-border-light bg-surface-modal shrink-0">
               <div className="relative">
                 <Search className="h-3.5 w-3.5 text-text-muted absolute left-2.5 top-1/2 -translate-y-1/2" />
                 <input
@@ -593,7 +593,7 @@ export function ArchivedCardsDrawer({
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder="Search archived cards..."
                   disabled={!isOnline}
-                  className="w-full h-8 border border-border-light bg-surface-subtle pl-8 pr-7 text-xs text-text-primary placeholder:text-text-muted focus:border-brand-action focus:bg-white focus:outline-none disabled:opacity-50"
+                  className="w-full h-8 border border-border-light bg-surface-subtle pl-8 pr-7 text-xs text-text-primary placeholder:text-text-muted focus:border-brand-action focus:bg-surface-modal focus:outline-none disabled:opacity-50"
                 />
                 {query && (
                   <button
@@ -630,7 +630,7 @@ export function ArchivedCardsDrawer({
                     return (
                       <div
                         key={item.card.id}
-                        className="border border-border-light bg-white p-3 space-y-2 shadow-block-xs hover:border-slate-300"
+                        className="border border-border-light bg-surface-modal p-3 space-y-2 shadow-block-xs hover:border-slate-300"
                       >
                         <div className="flex items-start justify-between gap-2">
                           <button
@@ -726,7 +726,7 @@ export function ArchivedCardsDrawer({
                             <button
                               type="button"
                               onClick={() => setSelectedCardId(item.card.id)}
-                              className="h-8 inline-flex items-center gap-1.5 border border-border-light bg-white hover:bg-surface-hover px-2.5 text-xs font-medium text-text-secondary cursor-pointer shadow-block-xs"
+                              className="h-8 inline-flex items-center gap-1.5 border border-border-light bg-surface-modal hover:bg-surface-hover px-2.5 text-xs font-medium text-text-secondary cursor-pointer shadow-block-xs"
                             >
                               Preview
                             </button>

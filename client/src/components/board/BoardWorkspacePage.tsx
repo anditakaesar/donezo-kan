@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type MouseEvent as ReactMouseEvent,
+} from 'react';
 import {
   DndContext,
   DragOverlay,
@@ -22,6 +30,7 @@ import {
   Pencil,
   Plus,
   Search,
+  SlidersHorizontal,
   Trash2,
   Users,
   WifiOff,
@@ -89,6 +98,7 @@ export function BoardWorkspacePage({
   const [labelFilter, setLabelFilter] = useState<string>('all');
   const [dueFilter, setDueFilter] = useState<DueFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
   // Mobile single-column list switcher
   const [mobileListId, setMobileListId] = useState<string | null>(null);
@@ -105,6 +115,11 @@ export function BoardWorkspacePage({
   const [archiveDrawerOpen, setArchiveDrawerOpen] = useState(false);
   const [baseGroupsModalOpen, setBaseGroupsModalOpen] = useState(false);
   const boardMenuRef = useRef<HTMLDivElement>(null);
+
+  // Horizontal click-and-drag scrolling when dragging empty board canvas space
+  const boardCanvasRef = useRef<HTMLDivElement>(null);
+  const canvasPanRef = useRef<{ startX: number; startScrollLeft: number } | null>(null);
+  const [isPanningCanvas, setIsPanningCanvas] = useState(false);
 
   useEffect(() => {
     setArchiveDrawerOpen(false);
@@ -228,6 +243,59 @@ export function BoardWorkspacePage({
     document.addEventListener('mousedown', onDocClick);
     return () => document.removeEventListener('mousedown', onDocClick);
   }, [boardMenuOpen]);
+
+  useEffect(() => {
+    if (!isPanningCanvas) return;
+    const onMouseMove = (e: MouseEvent) => {
+      const pan = canvasPanRef.current;
+      const el = boardCanvasRef.current;
+      if (!pan || !el) return;
+      el.scrollLeft = pan.startScrollLeft - (e.clientX - pan.startX);
+    };
+    const stopPan = () => {
+      canvasPanRef.current = null;
+      setIsPanningCanvas(false);
+    };
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', stopPan);
+    window.addEventListener('blur', stopPan);
+    return () => {
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', stopPan);
+      window.removeEventListener('blur', stopPan);
+    };
+  }, [isPanningCanvas]);
+
+  const handleCanvasMouseDown = useCallback(
+    (e: ReactMouseEvent<HTMLDivElement>) => {
+      if (e.button !== 0 || activeDragCard || activeDragList) return;
+      const el = boardCanvasRef.current;
+      if (!el || el.scrollWidth <= el.clientWidth) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        !target ||
+        target.closest(
+          '[data-kanban-column], button, a, input, textarea, select, form, [role="button"], [role="dialog"]',
+        )
+      ) {
+        return;
+      }
+      if (
+        document.activeElement instanceof HTMLElement &&
+        (document.activeElement.tagName === 'INPUT' ||
+          document.activeElement.tagName === 'TEXTAREA')
+      ) {
+        document.activeElement.blur();
+      }
+      e.preventDefault();
+      canvasPanRef.current = {
+        startX: e.clientX,
+        startScrollLeft: el.scrollLeft,
+      };
+      setIsPanningCanvas(true);
+    },
+    [activeDragCard, activeDragList],
+  );
 
   const effectiveRole = visibleBoard?.effectiveRole ?? 'viewer';
   const canWrite = effectiveRole === 'owner' || effectiveRole === 'editor';
@@ -686,8 +754,8 @@ export function BoardWorkspacePage({
   const activeMobileList: ListEntity | undefined = orderedLists.find((l) => l.id === mobileListId);
 
   return (
-    <div className="h-[calc(100vh-52px)] bg-bg-board flex flex-col overflow-hidden">
-      {/* Row 2: Horizontal Board Tabs (42px, #13322E) */}
+    <div className="h-[calc(100dvh-52px)] bg-bg-board flex flex-col overflow-hidden">
+      {/* Row 2: Horizontal Board Tabs (42px) */}
       <div className="h-[42px] bg-bg-tabbar border-b border-white/12 px-3 sm:px-5 flex items-center gap-1 overflow-x-auto shrink-0">
         {boards.map((b) => {
           const active = b.id === boardId;
@@ -699,7 +767,7 @@ export function BoardWorkspacePage({
               className={`relative h-full px-3.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
                 active
                   ? 'bg-bg-tab-active text-white font-semibold'
-                  : 'text-[#A7C4C0] hover:text-white hover:bg-white/5'
+                  : 'text-text-inverse-muted hover:text-white hover:bg-white/5'
               }`}
             >
               {b.name}
@@ -738,177 +806,351 @@ export function BoardWorkspacePage({
       )}
 
       {/* Row 3: Board Filter Toolbar — all controls strictly unified to h-8 */}
-      <div className="min-h-[48px] px-3 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-2 border-b border-white/10 shrink-0">
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Board member avatars + Members & RBAC button */}
-          <div className="flex items-center gap-1.5 h-8">
-            <div className="flex items-center gap-1">
-              {(visibleBoard?.members ?? []).slice(0, 4).map((m) => (
-                <Avatar key={m.userId} name={m.name} seed={m.userId} size="md" />
-              ))}
+      <div className="min-h-[48px] px-3 sm:px-5 py-2 border-b border-board-control-border shrink-0 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {/* Desktop (>= md): Full inline members + filters */}
+          <div className="hidden md:flex flex-wrap items-center gap-2">
+            {/* Board member avatars + Members & RBAC button */}
+            <div className="flex items-center gap-1.5 h-8">
+              <div className="flex items-center gap-1">
+                {(visibleBoard?.members ?? []).slice(0, 4).map((m) => (
+                  <Avatar key={m.userId} name={m.name} seed={m.userId} size="md" />
+                ))}
+              </div>
+              <button
+                type="button"
+                title="Board Members & Access"
+                onClick={() =>
+                  onOpenMembersModal({
+                    projectId,
+                    projectName: project?.name ?? 'Project',
+                    boardId,
+                    boardName: visibleBoard?.name ?? 'Board',
+                    canManageBoard: isBoardOwner,
+                    canManageProject: project?.role === 'owner' || project?.role === 'admin',
+                  })
+                }
+                className="h-8 w-8 bg-board-control-bg hover:bg-board-control-hover border border-board-control-border text-text-board flex items-center justify-center cursor-pointer shadow-block-xs"
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </button>
             </div>
-            <button
-              type="button"
-              title="Board Members & Access"
-              onClick={() =>
-                onOpenMembersModal({
-                  projectId,
-                  projectName: project?.name ?? 'Project',
-                  boardId,
-                  boardName: visibleBoard?.name ?? 'Board',
-                  canManageBoard: isBoardOwner,
-                  canManageProject: project?.role === 'owner' || project?.role === 'admin',
-                })
-              }
-              className="h-8 w-8 bg-white/10 hover:bg-white/18 border border-white/15 text-text-inverse flex items-center justify-center cursor-pointer shadow-block-xs"
-            >
-              <Plus className="h-3.5 w-3.5" />
-            </button>
-          </div>
 
-          {/* Filters — exact h-8 across every select and card search field */}
-          <select
-            aria-label="Filter by member"
-            value={memberFilter}
-            onChange={(e) => setMemberFilter(e.target.value)}
-            className="h-8 bg-white/8 border border-white/15 px-2.5 text-xs text-text-inverse focus:border-brand-accent focus:outline-none cursor-pointer shadow-block-xs"
-          >
-            <option value="all" className="text-slate-900">
-              Members: All
-            </option>
-            {(visibleBoard?.members ?? []).map((m) => (
-              <option key={m.userId} value={m.userId} className="text-slate-900">
-                {m.name}
+            {/* Filters — exact h-8 across every select and card search field */}
+            <select
+              aria-label="Filter by member"
+              value={memberFilter}
+              onChange={(e) => setMemberFilter(e.target.value)}
+              className="h-8 bg-board-control-bg border border-board-control-border px-2.5 text-xs text-text-board focus:border-brand-primary focus:outline-none cursor-pointer shadow-block-xs"
+            >
+              <option value="all">
+                Members: All
               </option>
-            ))}
-          </select>
+              {(visibleBoard?.members ?? []).map((m) => (
+                <option key={m.userId} value={m.userId}>
+                  {m.name}
+                </option>
+              ))}
+            </select>
 
-          <select
-            aria-label="Filter by label"
-            value={labelFilter}
-            onChange={(e) => setLabelFilter(e.target.value)}
-            className="h-8 bg-white/8 border border-white/15 px-2.5 text-xs text-text-inverse focus:border-brand-accent focus:outline-none cursor-pointer shadow-block-xs"
-          >
-            <option value="all" className="text-slate-900">
-              Labels: All
-            </option>
-            {(visibleBoard?.labels ?? []).map((lb) => (
-              <option key={lb.id} value={lb.id} className="text-slate-900">
-                {lb.name}
+            <select
+              aria-label="Filter by label"
+              value={labelFilter}
+              onChange={(e) => setLabelFilter(e.target.value)}
+              className="h-8 bg-board-control-bg border border-board-control-border px-2.5 text-xs text-text-board focus:border-brand-primary focus:outline-none cursor-pointer shadow-block-xs"
+            >
+              <option value="all">
+                Labels: All
               </option>
-            ))}
-          </select>
+              {(visibleBoard?.labels ?? []).map((lb) => (
+                <option key={lb.id} value={lb.id}>
+                  {lb.name}
+                </option>
+              ))}
+            </select>
 
-          <select
-            aria-label="Filter by due date"
-            value={dueFilter}
-            onChange={(e) => setDueFilter(e.target.value as DueFilter)}
-            className="h-8 bg-white/8 border border-white/15 px-2.5 text-xs text-text-inverse focus:border-brand-accent focus:outline-none cursor-pointer shadow-block-xs"
-          >
-            <option value="all" className="text-slate-900">
-              Due: All
-            </option>
-            <option value="overdue" className="text-slate-900">
-              Overdue
-            </option>
-            <option value="soon" className="text-slate-900">
-              Due in 24h
-            </option>
-            <option value="completed" className="text-slate-900">
-              Completed
-            </option>
-            <option value="none" className="text-slate-900">
-              No due date
-            </option>
-          </select>
+            <select
+              aria-label="Filter by due date"
+              value={dueFilter}
+              onChange={(e) => setDueFilter(e.target.value as DueFilter)}
+              className="h-8 bg-board-control-bg border border-board-control-border px-2.5 text-xs text-text-board focus:border-brand-primary focus:outline-none cursor-pointer shadow-block-xs"
+            >
+              <option value="all">
+                Due: All
+              </option>
+              <option value="overdue">
+                Overdue
+              </option>
+              <option value="soon">
+                Due in 24h
+              </option>
+              <option value="completed">
+                Completed
+              </option>
+              <option value="none">
+                No due date
+              </option>
+            </select>
 
-          <div className="relative h-8 flex items-center">
-            <Search className="h-3.5 w-3.5 text-[#A7C4C0] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search cards..."
-              className="w-44 sm:w-56 h-8 bg-black/20 border border-white/15 pl-8 pr-3 text-xs text-text-inverse placeholder:text-[#A7C4C0] focus:border-brand-accent focus:outline-none shadow-block-xs"
-            />
+            <div className="relative h-8 flex items-center">
+              <Search className="h-3.5 w-3.5 text-text-board-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search cards..."
+                className="w-44 sm:w-56 h-8 bg-board-control-bg border border-board-control-border pl-8 pr-3 text-xs text-text-board placeholder:text-text-board-muted focus:border-brand-primary focus:outline-none shadow-block-xs"
+              />
+            </div>
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMemberFilter('all');
+                  setLabelFilter('all');
+                  setDueFilter('all');
+                  setSearchQuery('');
+                }}
+                className="h-8 inline-flex items-center px-2.5 border border-brand-primary bg-board-control-bg text-xs font-medium text-brand-primary hover:bg-board-control-hover cursor-pointer"
+              >
+                Clear filters
+              </button>
+            )}
           </div>
 
-          {hasActiveFilters && (
-            <button
-              type="button"
-              onClick={() => {
-                setMemberFilter('all');
-                setLabelFilter('all');
-                setDueFilter('all');
-                setSearchQuery('');
-              }}
-              className="h-8 inline-flex items-center px-2.5 border border-brand-accent/40 bg-white/6 text-xs font-medium text-brand-accent hover:bg-white/12 cursor-pointer"
-            >
-              Clear filters
-            </button>
-          )}
-        </div>
-
-        {/* Right: View Switcher + Archived Drawer + Viewer Badge + Board Settings Menu */}
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Segmented Board | Timeline Switcher (h-8) */}
-          <div className="inline-flex border border-white/15 bg-black/20 shadow-block-xs">
-            <button
-              type="button"
-              onClick={() => switchBoardView('board')}
-              className={`h-8 inline-flex items-center gap-1.5 px-2.5 text-xs font-medium cursor-pointer border-r border-white/15 ${
-                boardView === 'board'
-                  ? 'bg-brand-primary text-white'
-                  : 'text-text-inverse hover:bg-white/10'
-              }`}
-            >
-              <LayoutGrid className="h-3.5 w-3.5" /> Board
-            </button>
-            <button
-              type="button"
-              onClick={() => switchBoardView('timeline')}
-              className={`h-8 inline-flex items-center gap-1.5 px-2.5 text-xs font-medium cursor-pointer ${
-                boardView === 'timeline'
-                  ? 'bg-brand-primary text-white'
-                  : 'text-text-inverse hover:bg-white/10'
-              }`}
-            >
-              <CalendarRange className="h-3.5 w-3.5" /> Timeline
-            </button>
-          </div>
-
-          {/* Archived Cards Drawer Trigger (h-8) */}
+          {/* Mobile (< md): Compact Filter toggle */}
           <button
             type="button"
-            onClick={() => setArchiveDrawerOpen(true)}
-            className="h-8 inline-flex items-center gap-1.5 bg-white/8 hover:bg-white/15 border border-white/15 px-2.5 text-xs font-medium text-text-inverse cursor-pointer shadow-block-xs"
+            onClick={() => setMobileFiltersOpen((v) => !v)}
+            aria-expanded={mobileFiltersOpen}
+            className={`md:hidden h-8 inline-flex items-center gap-1.5 border px-2.5 text-xs font-medium cursor-pointer shadow-block-xs ${
+              mobileFiltersOpen || hasActiveFilters
+                ? 'bg-brand-primary border-brand-primary-hover text-white'
+                : 'bg-board-control-bg hover:bg-board-control-hover border-board-control-border text-text-board'
+            }`}
           >
-            <Archive className="h-3.5 w-3.5" /> Archived
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            <span>Filters</span>
+            {hasActiveFilters && <span className="h-1.5 w-1.5 bg-brand-accent" />}
           </button>
 
-          {visibleBoard && !canWrite && (
-            <span className="h-8 inline-flex items-center gap-1.5 bg-teal-950/80 border border-brand-accent/40 px-3 text-xs font-medium text-teal-100 shadow-block-xs">
-              <Eye className="h-3.5 w-3.5 text-brand-accent" />
-              Read-Only · Viewer ({visibleBoard.canComment ? 'Comments enabled' : 'Comments disabled'})
-            </span>
-          )}
+          {/* Right: View Switcher + Archived Drawer + Viewer Badge + Board Settings Menu */}
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            {/* Segmented Board | Timeline Switcher (h-8) */}
+            <div className="inline-flex border border-board-control-border bg-board-control-bg shadow-block-xs">
+              <button
+                type="button"
+                onClick={() => switchBoardView('board')}
+                className={`h-8 inline-flex items-center gap-1.5 px-2.5 text-xs font-medium cursor-pointer border-r border-board-control-border ${
+                  boardView === 'board'
+                    ? 'bg-brand-primary text-white'
+                    : 'text-text-board hover:bg-board-control-hover'
+                }`}
+              >
+                <LayoutGrid className="h-3.5 w-3.5" />
+                <span>Board</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => switchBoardView('timeline')}
+                className={`h-8 inline-flex items-center gap-1.5 px-2.5 text-xs font-medium cursor-pointer ${
+                  boardView === 'timeline'
+                    ? 'bg-brand-primary text-white'
+                    : 'text-text-board hover:bg-board-control-hover'
+                }`}
+              >
+                <CalendarRange className="h-3.5 w-3.5" />
+                <span>Timeline</span>
+              </button>
+            </div>
 
-          <div className="relative" ref={boardMenuRef}>
+            {/* Archived Cards Drawer Trigger (h-8) */}
             <button
               type="button"
-              onClick={() => setBoardMenuOpen((v) => !v)}
-              aria-label="Board menu"
-              className="h-8 w-8 bg-white/8 hover:bg-white/15 border border-white/15 text-text-inverse flex items-center justify-center cursor-pointer shadow-block-xs"
+              onClick={() => setArchiveDrawerOpen(true)}
+              aria-label="Archived cards"
+              title="Archived cards"
+              className="h-8 w-8 sm:w-auto inline-flex items-center justify-center gap-1.5 bg-board-control-bg hover:bg-board-control-hover border border-board-control-border sm:px-2.5 text-xs font-medium text-text-board cursor-pointer shadow-block-xs"
             >
-              <MoreHorizontal className="h-4 w-4" />
+              <Archive className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Archived</span>
             </button>
 
-            {boardMenuOpen && (
-              <div className="absolute right-0 top-full mt-1.5 w-52 bg-white text-text-primary shadow-block-lg border border-border-light py-1.5 z-30">
+            {visibleBoard && !canWrite && (
+              <span className="hidden lg:inline-flex h-8 items-center gap-1.5 bg-board-control-bg border border-brand-primary/50 px-3 text-xs font-medium text-text-board shadow-block-xs">
+                <Eye className="h-3.5 w-3.5 text-brand-primary" />
+                Read-Only · Viewer ({visibleBoard.canComment ? 'Comments enabled' : 'Comments disabled'})
+              </span>
+            )}
+
+            <div className="relative" ref={boardMenuRef}>
+              <button
+                type="button"
+                onClick={() => setBoardMenuOpen((v) => !v)}
+                aria-label="Board menu"
+                className="h-8 w-8 bg-board-control-bg hover:bg-board-control-hover border border-board-control-border text-text-board flex items-center justify-center cursor-pointer shadow-block-xs"
+              >
+                <MoreHorizontal className="h-4 w-4" />
+              </button>
+
+              {boardMenuOpen && (
+                <div className="absolute right-0 top-full mt-1.5 w-52 bg-surface-modal text-text-primary shadow-block-lg border border-border-light py-1.5 z-30">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBoardMenuOpen(false);
+                      onOpenMembersModal({
+                        projectId,
+                        projectName: project?.name ?? 'Project',
+                        boardId,
+                        boardName: visibleBoard?.name ?? 'Board',
+                        canManageBoard: isBoardOwner,
+                        canManageProject: project?.role === 'owner' || project?.role === 'admin',
+                      });
+                    }}
+                    className="w-full h-8 flex items-center gap-2 px-3.5 text-xs font-medium hover:bg-surface-hover cursor-pointer"
+                  >
+                    <Users className="h-3.5 w-3.5 text-text-secondary" /> Members &amp; Access
+                  </button>
+
+                  {canWrite && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBoardMenuOpen(false);
+                        setBaseGroupsModalOpen(true);
+                      }}
+                      className="w-full h-8 flex items-center gap-2 px-3.5 text-xs font-medium hover:bg-surface-hover cursor-pointer"
+                    >
+                      <LayoutList className="h-3.5 w-3.5 text-text-secondary" /> Base Custom Fields
+                    </button>
+                  )}
+
+                  {isBoardOwner && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBoardMenuOpen(false);
+                          setRenameBoardDraft(visibleBoard?.name ?? '');
+                          setRenameBoardOpen(true);
+                        }}
+                        className="w-full h-8 flex items-center gap-2 px-3.5 text-xs font-medium hover:bg-surface-hover cursor-pointer"
+                      >
+                        <Pencil className="h-3.5 w-3.5 text-text-secondary" /> Rename Board
+                      </button>
+                      <div className="my-1 border-t border-border-light" />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBoardMenuOpen(false);
+                          void handleDeleteBoard();
+                        }}
+                        className="w-full h-8 flex items-center gap-2 px-3.5 text-xs font-medium text-status-danger hover:bg-red-50 cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" /> Delete Board
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Mobile (< md) Read-Only badge when viewer */}
+        {visibleBoard && !canWrite && (
+          <div className="lg:hidden">
+            <span className="h-7 inline-flex items-center gap-1.5 bg-board-control-bg border border-brand-primary/50 px-2.5 text-[11px] font-medium text-text-board shadow-block-xs">
+              <Eye className="h-3 w-3 text-brand-primary shrink-0" />
+              Read-Only · Viewer ({visibleBoard.canComment ? 'Comments enabled' : 'Comments disabled'})
+            </span>
+          </div>
+        )}
+
+        {/* Mobile (< md) collapsible filters drawer */}
+        {mobileFiltersOpen && (
+          <div className="md:hidden pt-2 border-t border-board-control-border space-y-2">
+            <div className="relative h-8 flex items-center">
+              <Search className="h-3.5 w-3.5 text-text-board-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search cards..."
+                className="w-full h-8 bg-board-control-bg border border-board-control-border pl-8 pr-3 text-xs text-text-board placeholder:text-text-board-muted focus:border-brand-primary focus:outline-none shadow-block-xs"
+              />
+            </div>
+
+            <div className="grid grid-cols-3 gap-1.5">
+              <select
+                aria-label="Filter by member"
+                value={memberFilter}
+                onChange={(e) => setMemberFilter(e.target.value)}
+                className="w-full min-w-0 h-8 bg-board-control-bg border border-board-control-border px-2 text-xs text-text-board focus:border-brand-primary focus:outline-none cursor-pointer shadow-block-xs"
+              >
+                <option value="all">
+                  Members: All
+                </option>
+                {(visibleBoard?.members ?? []).map((m) => (
+                  <option key={m.userId} value={m.userId}>
+                    {m.name}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                aria-label="Filter by label"
+                value={labelFilter}
+                onChange={(e) => setLabelFilter(e.target.value)}
+                className="w-full min-w-0 h-8 bg-board-control-bg border border-board-control-border px-2 text-xs text-text-board focus:border-brand-primary focus:outline-none cursor-pointer shadow-block-xs"
+              >
+                <option value="all">
+                  Labels: All
+                </option>
+                {(visibleBoard?.labels ?? []).map((lb) => (
+                  <option key={lb.id} value={lb.id}>
+                    {lb.name}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                aria-label="Filter by due date"
+                value={dueFilter}
+                onChange={(e) => setDueFilter(e.target.value as DueFilter)}
+                className="w-full min-w-0 h-8 bg-board-control-bg border border-board-control-border px-2 text-xs text-text-board focus:border-brand-primary focus:outline-none cursor-pointer shadow-block-xs"
+              >
+                <option value="all">
+                  Due: All
+                </option>
+                <option value="overdue">
+                  Overdue
+                </option>
+                <option value="soon">
+                  Due in 24h
+                </option>
+                <option value="completed">
+                  Completed
+                </option>
+                <option value="none">
+                  No due date
+                </option>
+              </select>
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 h-8">
+                <div className="flex items-center gap-1">
+                  {(visibleBoard?.members ?? []).slice(0, 4).map((m) => (
+                    <Avatar key={m.userId} name={m.name} seed={m.userId} size="sm" />
+                  ))}
+                </div>
                 <button
                   type="button"
-                  onClick={() => {
-                    setBoardMenuOpen(false);
+                  title="Board Members & Access"
+                  onClick={() =>
                     onOpenMembersModal({
                       projectId,
                       projectName: project?.name ?? 'Project',
@@ -916,72 +1158,47 @@ export function BoardWorkspacePage({
                       boardName: visibleBoard?.name ?? 'Board',
                       canManageBoard: isBoardOwner,
                       canManageProject: project?.role === 'owner' || project?.role === 'admin',
-                    });
-                  }}
-                  className="w-full h-8 flex items-center gap-2 px-3.5 text-xs font-medium hover:bg-surface-hover cursor-pointer"
+                    })
+                  }
+                  className="h-8 px-2 bg-board-control-bg hover:bg-board-control-hover border border-board-control-border text-xs text-text-board inline-flex items-center gap-1 cursor-pointer shadow-block-xs"
                 >
-                  <Users className="h-3.5 w-3.5 text-text-secondary" /> Members &amp; Access
+                  <Plus className="h-3.5 w-3.5" /> Members
                 </button>
-
-                {canWrite && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setBoardMenuOpen(false);
-                      setBaseGroupsModalOpen(true);
-                    }}
-                    className="w-full h-8 flex items-center gap-2 px-3.5 text-xs font-medium hover:bg-surface-hover cursor-pointer"
-                  >
-                    <LayoutList className="h-3.5 w-3.5 text-text-secondary" /> Base Custom Fields
-                  </button>
-                )}
-
-                {isBoardOwner && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setBoardMenuOpen(false);
-                        setRenameBoardDraft(visibleBoard?.name ?? '');
-                        setRenameBoardOpen(true);
-                      }}
-                      className="w-full h-8 flex items-center gap-2 px-3.5 text-xs font-medium hover:bg-surface-hover cursor-pointer"
-                    >
-                      <Pencil className="h-3.5 w-3.5 text-text-secondary" /> Rename Board
-                    </button>
-                    <div className="my-1 border-t border-border-light" />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setBoardMenuOpen(false);
-                        void handleDeleteBoard();
-                      }}
-                      className="w-full h-8 flex items-center gap-2 px-3.5 text-xs font-medium text-status-danger hover:bg-red-50 cursor-pointer"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" /> Delete Board
-                    </button>
-                  </>
-                )}
               </div>
-            )}
+
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMemberFilter('all');
+                    setLabelFilter('all');
+                    setDueFilter('all');
+                    setSearchQuery('');
+                  }}
+                  className="h-8 inline-flex items-center px-2.5 border border-brand-primary bg-board-control-bg text-xs font-medium text-brand-primary hover:bg-board-control-hover cursor-pointer"
+                >
+                  Clear filters
+                </button>
+              )}
+            </div>
           </div>
-        </div>
+        )}
       </div>
 
       {boardsError && (
-        <div className="mx-5 mt-3 border border-red-400/40 bg-red-950/60 px-3.5 py-2 text-xs text-red-100 shadow-block-xs">
+        <div className="mx-5 mt-3 border border-red-300 bg-red-50 px-3.5 py-2 text-xs text-red-800 shadow-block-xs">
           {boardsError}
         </div>
       )}
 
       {/* Main Board Canvas */}
       {boardSync.loading && !visibleBoard ? (
-        <div className="flex-1 flex items-center justify-center text-sm text-[#A7C4C0]">
+        <div className="flex-1 flex items-center justify-center text-sm text-text-board-muted">
           Loading board...
         </div>
       ) : !visibleBoard ? (
-        <div className="flex-1 flex flex-col items-center justify-center p-6 text-center text-[#A7C4C0]">
-          <p className="text-sm font-medium text-white">
+        <div className="flex-1 flex flex-col items-center justify-center p-6 text-center text-text-board-muted">
+          <p className="text-sm font-medium text-text-board">
             {boardSync.error || 'Board could not be loaded.'}
           </p>
           <button
@@ -1024,8 +1241,8 @@ export function BoardWorkspacePage({
                     onClick={() => setMobileListId(l.id)}
                     className={`h-8 inline-flex items-center px-3 text-xs font-semibold whitespace-nowrap border transition-colors cursor-pointer shadow-block-xs ${
                       selected
-                        ? 'bg-white border-white text-text-primary'
-                        : 'bg-white/10 border-white/15 text-text-inverse hover:bg-white/18'
+                        ? 'bg-brand-primary border-brand-primary-hover text-white'
+                        : 'bg-board-control-bg border-board-control-border text-text-board hover:bg-board-control-hover'
                     }`}
                   >
                     {l.title} ({count})
@@ -1046,7 +1263,7 @@ export function BoardWorkspacePage({
             {addingList && canWrite ? (
               <form
                 onSubmit={handleAddList}
-                className="bg-white p-3.5 space-y-3 shadow-block-md border border-border-light"
+                className="bg-surface-modal p-3.5 space-y-3 shadow-block-md border border-border-light"
               >
                 <input
                   type="text"
@@ -1112,14 +1329,20 @@ export function BoardWorkspacePage({
                 />
               </div>
             ) : (
-              <div className="flex-1 flex items-center justify-center text-xs text-[#A7C4C0]">
+              <div className="flex-1 flex items-center justify-center text-xs text-text-board-muted">
                 No lists yet. Tap &ldquo;+ List&rdquo; to create your first column.
               </div>
             )}
           </div>
 
           {/* DESKTOP (>= md): Horizontal Kanban Canvas */}
-          <div className="hidden md:flex flex-1 items-start gap-4 overflow-x-auto px-5 py-4 board-scroll">
+          <div
+            ref={boardCanvasRef}
+            onMouseDown={handleCanvasMouseDown}
+            className={`hidden md:flex flex-1 items-start gap-4 overflow-x-auto px-5 py-4 board-scroll ${
+              isPanningCanvas ? 'cursor-grabbing select-none' : 'cursor-grab'
+            }`}
+          >
             <SortableContext
               items={orderedLists.map((l) => `list:${l.id}`)}
               strategy={horizontalListSortingStrategy}
@@ -1155,7 +1378,7 @@ export function BoardWorkspacePage({
                 {addingList ? (
                   <form
                     onSubmit={handleAddList}
-                    className="bg-white p-3.5 space-y-3 shadow-block-md border border-border-light"
+                    className="bg-surface-modal p-3.5 space-y-3 shadow-block-md border border-border-light"
                   >
                     <input
                       type="text"
@@ -1218,7 +1441,7 @@ export function BoardWorkspacePage({
                   <button
                     type="button"
                     onClick={() => setAddingList(true)}
-                    className="w-[260px] h-10 flex items-center gap-2 bg-white/8 hover:bg-white/14 border border-white/15 px-4 text-xs font-medium text-text-inverse transition-colors cursor-pointer shadow-block-sm"
+                    className="w-[260px] h-10 flex items-center gap-2 bg-board-control-bg hover:bg-board-control-hover border border-board-control-border px-4 text-xs font-medium text-text-board transition-colors cursor-pointer shadow-block-sm"
                   >
                     <Plus className="h-4 w-4" />
                     {orderedLists.length > 0 ? 'Add another list' : 'Add a list'}
@@ -1275,7 +1498,7 @@ export function BoardWorkspacePage({
               placeholder="e.g. Q1 Roadmap"
               required
               autoFocus
-              className="w-full h-9 border-2 border-brand-action bg-white px-3 text-sm text-text-primary focus:outline-none shadow-block-xs"
+              className="w-full h-9 border-2 border-brand-action bg-surface-modal px-3 text-sm text-text-primary focus:outline-none shadow-block-xs"
             />
           </div>
           <div className="flex items-center justify-end gap-2">
@@ -1311,7 +1534,7 @@ export function BoardWorkspacePage({
             onChange={(e) => setRenameBoardDraft(e.target.value)}
             required
             autoFocus
-            className="w-full h-9 border border-border-light bg-white px-3 text-sm text-text-primary focus:border-brand-action focus:outline-none shadow-block-xs"
+            className="w-full h-9 border border-border-light bg-surface-modal px-3 text-sm text-text-primary focus:border-brand-action focus:outline-none shadow-block-xs"
           />
           <div className="flex justify-end gap-2">
             <button

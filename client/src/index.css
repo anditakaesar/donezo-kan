@@ -1,32 +1,42 @@
 @import "tailwindcss";
 
 @theme {
-  /* Dark Workspace Chrome */
-  --color-bg-projects: #1B2025;
-  --color-bg-board: #163A36;
-  --color-bg-topbar-board: #102A27;
-  --color-bg-topbar-app: #14181C;
-  --color-bg-tabbar: #13322E;
-  --color-bg-tab-active: #1D4A45;
-  --color-bg-tile: #22282F;
-  --color-bg-tile-border: #303943;
+  /* Default Theme: Executive Slate (Light · Deep Navy Chrome · Royal Cobalt) */
+  --color-bg-topbar-app: #0F172A;
+  --color-bg-topbar-board: #0F172A;
+  --color-bg-auth: #0F172A;
 
-  /* Light Surfaces & Text */
+  --color-bg-projects: #F1F5F9;
+  --color-bg-tile: #FFFFFF;
+  --color-bg-tile-border: #CBD5E1;
+  --color-text-projects: #0F172A;
+  --color-text-projects-muted: #475569;
+
+  --color-bg-tabbar: #1E293B;
+  --color-bg-tab-active: #2B3B52;
+  --color-bg-board: #EEF2F6;
+  --color-text-board: #0F172A;
+  --color-text-board-muted: #475569;
+  --color-board-control-bg: #FFFFFF;
+  --color-board-control-hover: #F8FAFC;
+  --color-board-control-border: #CBD5E1;
+
+  /* Surfaces & Text */
   --color-surface-page: #F8FAFC;
   --color-surface-modal: #FFFFFF;
   --color-surface-subtle: #F4F6F8;
   --color-surface-hover: #EAEFF4;
-  --color-border-light: #DCE2E8;
-  --color-text-primary: #172B4D;
-  --color-text-secondary: #5E6C84;
-  --color-text-muted: #8993A4;
-  --color-text-inverse: #F1F5F9;
+  --color-border-light: #D5DCE4;
+  --color-text-primary: #0F172A;
+  --color-text-secondary: #475569;
+  --color-text-muted: #64748B;
+  --color-text-inverse: #F8FAFC;
   --color-text-inverse-muted: #94A3B8;
 
   /* Brand & Semantic Status */
-  --color-brand-primary: #1E7F74;
-  --color-brand-primary-hover: #17665D;
-  --color-brand-accent: #4FD1C5;
+  --color-brand-primary: #2563EB;
+  --color-brand-primary-hover: #1D4ED8;
+  --color-brand-accent: #60A5FA;
   --color-brand-action: #2563EB;
   --color-status-synced: #22C55E;
   --color-status-syncing: #3B82F6;
@@ -42,14 +52,239 @@
   --color-list-soft-amber: #F6E3B4;
 
   /* Subtle Blocky Elevation Shadows */
-  --shadow-block-xs: 0 1px 2px rgba(15, 23, 42, 0.14), 1px 1px 0 rgba(15, 23, 42, 0.08);
-  --shadow-block-sm: 0 2px 5px rgba(15, 23, 42, 0.16), 2px 2px 0 rgba(15, 23, 42, 0.10);
-  --shadow-block-md: 0 4px 10px rgba(15, 23, 42, 0.22), 2px 2px 0 rgba(15, 23, 42, 0.14);
-  --shadow-block-lg: 0 10px 24px rgba(15, 23, 42, 0.30), 3px 3px 0 rgba(15, 23, 42, 0.18);
+  --shadow-block-xs: 0 1px 2px rgba(15, 23, 42, 0.08), 1px 1px 0 rgba(15, 23, 42, 0.06);
+  --shadow-block-sm: 0 2px 5px rgba(15, 23, 42, 0.10), 2px 2px 0 rgba(15, 23, 42, 0.08);
+  --shadow-block-md: 0 4px 10px rgba(15, 23, 42, 0.14), 2px 2px 0 rgba(15, 23, 42, 0.10);
+  --shadow-block-lg: 0 10px 24px rgba(15, 23, 42, 0.22), 3px 3px 0 rgba(15, 23, 42, 0.14);
 
   /* Offline-safe local typography */
   --font-sans: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+/* ============================================================================
+ * Theme 2: Nordic Frost (Light · Cool Swiss Daylight · Steel Indigo)
+ * ============================================================================ */
+:root[data-theme="nordic-frost"] {
+  --color-bg-topbar-app: #1E1B4B;
+  --color-bg-topbar-board: #1E1B4B;
+  --color-bg-auth: #1E1B4B;
+
+  --color-bg-projects: #F8FAFC;
+  --color-bg-tile: #FFFFFF;
+  --color-bg-tile-border: #D8E0EB;
+  --color-text-projects: #1E293B;
+  --color-text-projects-muted: #526075;
+
+  --color-bg-tabbar: #28245F;
+  --color-bg-tab-active: #3730A3;
+  --color-bg-board: #F1F5F9;
+  --color-text-board: #1E293B;
+  --color-text-board-muted: #526075;
+  --color-board-control-bg: #FFFFFF;
+  --color-board-control-hover: #EEF2FF;
+  --color-board-control-border: #CBD5E1;
+
+  --color-surface-page: #F8FAFC;
+  --color-surface-modal: #FFFFFF;
+  --color-surface-subtle: #F4F6FB;
+  --color-surface-hover: #EAEFFD;
+  --color-border-light: #D8E0EB;
+  --color-text-primary: #1E293B;
+  --color-text-secondary: #475569;
+  --color-text-muted: #64748B;
+
+  --color-brand-primary: #4F46E5;
+  --color-brand-primary-hover: #4338CA;
+  --color-brand-accent: #818CF8;
+  --color-brand-action: #4F46E5;
+}
+
+/* ============================================================================
+ * Theme 3: Warm Alabaster (Light · Editorial Stone · Charcoal & Bronze)
+ * ============================================================================ */
+:root[data-theme="warm-alabaster"] {
+  --color-bg-topbar-app: #1C1917;
+  --color-bg-topbar-board: #1C1917;
+  --color-bg-auth: #1C1917;
+
+  --color-bg-projects: #F5F3EE;
+  --color-bg-tile: #FFFFFF;
+  --color-bg-tile-border: #DDD8CE;
+  --color-text-projects: #1C1917;
+  --color-text-projects-muted: #57534E;
+
+  --color-bg-tabbar: #292524;
+  --color-bg-tab-active: #44403C;
+  --color-bg-board: #EFECE5;
+  --color-text-board: #1C1917;
+  --color-text-board-muted: #57534E;
+  --color-board-control-bg: #FAF9F6;
+  --color-board-control-hover: #F1EDE5;
+  --color-board-control-border: #D6D0C4;
+
+  --color-surface-page: #F5F3EE;
+  --color-surface-modal: #FFFFFF;
+  --color-surface-subtle: #F8F6F2;
+  --color-surface-hover: #EFEBE3;
+  --color-border-light: #DDD8CE;
+  --color-text-primary: #1C1917;
+  --color-text-secondary: #57534E;
+  --color-text-muted: #78716C;
+
+  --color-brand-primary: #B45309;
+  --color-brand-primary-hover: #92400E;
+  --color-brand-accent: #F59E0B;
+  --color-brand-action: #B45309;
+}
+
+/* ============================================================================
+ * Theme 4: Forest Harbor (Light Cards · Deep Emerald-Slate Canvas)
+ * ============================================================================ */
+:root[data-theme="forest-harbor"] {
+  --color-bg-topbar-app: #14181C;
+  --color-bg-topbar-board: #102A27;
+  --color-bg-auth: #0E2825;
+
+  --color-bg-projects: #1B2025;
+  --color-bg-tile: #22282F;
+  --color-bg-tile-border: #303943;
+  --color-text-projects: #F1F5F9;
+  --color-text-projects-muted: #94A3B8;
+
+  --color-bg-tabbar: #13322E;
+  --color-bg-tab-active: #1D4A45;
+  --color-bg-board: #163A36;
+  --color-text-board: #F1F5F9;
+  --color-text-board-muted: #A7C4C0;
+  --color-board-control-bg: #1E4A45;
+  --color-board-control-hover: #255852;
+  --color-board-control-border: #2F645E;
+
+  --color-surface-page: #F8FAFC;
+  --color-surface-modal: #FFFFFF;
+  --color-surface-subtle: #F4F6F8;
+  --color-surface-hover: #EAEFF4;
+  --color-border-light: #DCE2E8;
+  --color-text-primary: #172B4D;
+  --color-text-secondary: #5E6C84;
+  --color-text-muted: #8993A4;
+
+  --color-brand-primary: #1E7F74;
+  --color-brand-primary-hover: #17665D;
+  --color-brand-accent: #4FD1C5;
+  --color-brand-action: #2563EB;
+
+  --shadow-block-xs: 0 1px 2px rgba(15, 23, 42, 0.14), 1px 1px 0 rgba(15, 23, 42, 0.08);
+  --shadow-block-sm: 0 2px 5px rgba(15, 23, 42, 0.16), 2px 2px 0 rgba(15, 23, 42, 0.10);
+  --shadow-block-md: 0 4px 10px rgba(15, 23, 42, 0.22), 2px 2px 0 rgba(15, 23, 42, 0.14);
+  --shadow-block-lg: 0 10px 24px rgba(15, 23, 42, 0.30), 3px 3px 0 rgba(15, 23, 42, 0.18);
+}
+
+/* ============================================================================
+ * Theme 5: Obsidian Carbon (Dark Mode 1 · True Neutral Graphite)
+ * ============================================================================ */
+:root[data-theme="obsidian-carbon"] {
+  --color-bg-topbar-app: #090B0E;
+  --color-bg-topbar-board: #090B0E;
+  --color-bg-auth: #090B0E;
+
+  --color-bg-projects: #0E1116;
+  --color-bg-tile: #161B22;
+  --color-bg-tile-border: #2B323D;
+  --color-text-projects: #F0F4F8;
+  --color-text-projects-muted: #8B949E;
+
+  --color-bg-tabbar: #11151B;
+  --color-bg-tab-active: #1D232C;
+  --color-bg-board: #0E1116;
+  --color-text-board: #F0F4F8;
+  --color-text-board-muted: #8B949E;
+  --color-board-control-bg: #161B22;
+  --color-board-control-hover: #212832;
+  --color-board-control-border: #2D3542;
+
+  --color-surface-page: #0E1116;
+  --color-surface-modal: #161B22;
+  --color-surface-subtle: #1D232C;
+  --color-surface-hover: #252D38;
+  --color-border-light: #2D3542;
+  --color-text-primary: #E6EDF3;
+  --color-text-secondary: #A1ABB7;
+  --color-text-muted: #7D8590;
+  --color-text-inverse: #F0F4F8;
+  --color-text-inverse-muted: #8B949E;
+
+  --color-brand-primary: #2563EB;
+  --color-brand-primary-hover: #3B82F6;
+  --color-brand-accent: #60A5FA;
+  --color-brand-action: #3B82F6;
+  --color-status-danger: #F87171;
+
+  --color-list-neutral: #181D24;
+  --color-list-warm-stone: #22201C;
+  --color-list-soft-rose: #291B21;
+  --color-list-soft-sage: #1B241A;
+  --color-list-soft-sky: #16222E;
+  --color-list-soft-amber: #272016;
+
+  --shadow-block-xs: 0 1px 2px rgba(0, 0, 0, 0.35), 1px 1px 0 rgba(0, 0, 0, 0.28);
+  --shadow-block-sm: 0 2px 6px rgba(0, 0, 0, 0.42), 2px 2px 0 rgba(0, 0, 0, 0.32);
+  --shadow-block-md: 0 4px 12px rgba(0, 0, 0, 0.50), 2px 2px 0 rgba(0, 0, 0, 0.38);
+  --shadow-block-lg: 0 12px 28px rgba(0, 0, 0, 0.65), 3px 3px 0 rgba(0, 0, 0, 0.45);
+}
+
+/* ============================================================================
+ * Theme 6: Midnight Indigo (Dark Mode 2 · Deep Blue-Black Navy)
+ * ============================================================================ */
+:root[data-theme="midnight-indigo"] {
+  --color-bg-topbar-app: #060A14;
+  --color-bg-topbar-board: #060A14;
+  --color-bg-auth: #060A14;
+
+  --color-bg-projects: #0B1120;
+  --color-bg-tile: #111A2E;
+  --color-bg-tile-border: #233252;
+  --color-text-projects: #F1F5F9;
+  --color-text-projects-muted: #94A3B8;
+
+  --color-bg-tabbar: #0D1526;
+  --color-bg-tab-active: #1A2844;
+  --color-bg-board: #0B1120;
+  --color-text-board: #F1F5F9;
+  --color-text-board-muted: #94A3B8;
+  --color-board-control-bg: #111A2E;
+  --color-board-control-hover: #192642;
+  --color-board-control-border: #243556;
+
+  --color-surface-page: #0B1120;
+  --color-surface-modal: #111A2E;
+  --color-surface-subtle: #16223A;
+  --color-surface-hover: #1E2D4C;
+  --color-border-light: #243556;
+  --color-text-primary: #E2E8F0;
+  --color-text-secondary: #94A3B8;
+  --color-text-muted: #7285A1;
+  --color-text-inverse: #F1F5F9;
+  --color-text-inverse-muted: #94A3B8;
+
+  --color-brand-primary: #0284C7;
+  --color-brand-primary-hover: #0EA5E9;
+  --color-brand-accent: #38BDF8;
+  --color-brand-action: #38BDF8;
+  --color-status-danger: #F87171;
+
+  --color-list-neutral: #141E33;
+  --color-list-warm-stone: #1E1F2B;
+  --color-list-soft-rose: #27192A;
+  --color-list-soft-sage: #152526;
+  --color-list-soft-sky: #12263C;
+  --color-list-soft-amber: #25201B;
+
+  --shadow-block-xs: 0 1px 2px rgba(0, 0, 0, 0.40), 1px 1px 0 rgba(0, 0, 0, 0.30);
+  --shadow-block-sm: 0 2px 6px rgba(0, 0, 0, 0.48), 2px 2px 0 rgba(0, 0, 0, 0.35);
+  --shadow-block-md: 0 4px 12px rgba(0, 0, 0, 0.56), 2px 2px 0 rgba(0, 0, 0, 0.42);
+  --shadow-block-lg: 0 12px 28px rgba(0, 0, 0, 0.70), 3px 3px 0 rgba(0, 0, 0, 0.50);
 }
 
 @layer base {
@@ -58,6 +293,8 @@
   #root {
     height: 100%;
     font-family: var(--font-sans);
+    background-color: var(--color-bg-projects);
+    color: var(--color-text-primary);
   }
 
   button,
@@ -65,6 +302,11 @@
   select,
   textarea {
     border-radius: 0;
+  }
+
+  select option {
+    background-color: var(--color-surface-modal);
+    color: var(--color-text-primary);
   }
 }
 
@@ -75,14 +317,29 @@
 }
 
 .board-scroll::-webkit-scrollbar-track {
-  background: rgba(0, 0, 0, 0.18);
+  background: rgba(15, 23, 42, 0.08);
 }
 
 .board-scroll::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.24);
+  background: rgba(15, 23, 42, 0.24);
 }
 
 .board-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(15, 23, 42, 0.38);
+}
+
+:root[data-theme="forest-harbor"] .board-scroll::-webkit-scrollbar-track,
+:root[data-theme-mode="dark"] .board-scroll::-webkit-scrollbar-track {
+  background: rgba(0, 0, 0, 0.24);
+}
+
+:root[data-theme="forest-harbor"] .board-scroll::-webkit-scrollbar-thumb,
+:root[data-theme-mode="dark"] .board-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+:root[data-theme="forest-harbor"] .board-scroll::-webkit-scrollbar-thumb:hover,
+:root[data-theme-mode="dark"] .board-scroll::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.36);
 }
 
@@ -129,17 +386,19 @@
 .md-prose code {
   font-family: var(--font-mono);
   font-size: 0.8125rem;
-  background: #E8EEF3;
+  background: var(--color-surface-hover);
+  color: var(--color-text-primary);
   padding: 0.1rem 0.32rem;
 }
 .md-prose pre {
   font-family: var(--font-mono);
   font-size: 0.8125rem;
-  background: #1B2025;
+  background: #0B0F17;
   color: #F1F5F9;
   padding: 0.625rem 0.75rem;
   overflow-x: auto;
   margin: 0.5rem 0;
+  border: 1px solid var(--color-border-light);
   box-shadow: var(--shadow-block-xs);
 }
 .md-prose pre code {
@@ -148,16 +407,120 @@
   color: inherit;
 }
 .md-prose blockquote {
-  border-left: 3px solid #CBD5E1;
+  border-left: 3px solid var(--color-border-light);
   padding-left: 0.75rem;
   color: var(--color-text-secondary);
   margin: 0.5rem 0;
 }
 .md-prose a {
-  color: #2563EB;
+  color: var(--color-brand-action);
   text-decoration: underline;
   text-underline-offset: 2px;
 }
 .md-prose a:hover {
-  color: #1D4ED8;
+  opacity: 0.85;
+}
+
+/* ============================================================================
+ * Dark-mode semantic tint adaptations for status banners, chips, and tables
+ * (keeps bright pastel tints legible & glare-free across Obsidian & Midnight)
+ * ============================================================================ */
+:root[data-theme-mode="dark"] .bg-slate-50,
+:root[data-theme-mode="dark"] .bg-slate-50\/70 {
+  background-color: var(--color-surface-subtle);
+}
+:root[data-theme-mode="dark"] .bg-slate-100,
+:root[data-theme-mode="dark"] .hover\:bg-slate-100:hover {
+  background-color: var(--color-surface-hover);
+}
+:root[data-theme-mode="dark"] .bg-slate-200 {
+  background-color: #2A3444;
+}
+:root[data-theme-mode="dark"] .text-slate-700,
+:root[data-theme-mode="dark"] .text-slate-800 {
+  color: var(--color-text-primary);
+}
+:root[data-theme-mode="dark"] .bg-red-50,
+:root[data-theme-mode="dark"] .bg-red-50\/60,
+:root[data-theme-mode="dark"] .bg-red-50\/70,
+:root[data-theme-mode="dark"] .hover\:bg-red-50:hover {
+  background-color: rgba(220, 38, 38, 0.14);
+}
+:root[data-theme-mode="dark"] .hover\:bg-red-100:hover {
+  background-color: rgba(220, 38, 38, 0.24);
+}
+:root[data-theme-mode="dark"] .border-red-200,
+:root[data-theme-mode="dark"] .border-red-300 {
+  border-color: rgba(248, 113, 113, 0.35);
+}
+:root[data-theme-mode="dark"] .text-red-700,
+:root[data-theme-mode="dark"] .text-red-800,
+:root[data-theme-mode="dark"] .text-red-800\/90,
+:root[data-theme-mode="dark"] .text-red-900 {
+  color: #FCA5A5;
+}
+:root[data-theme-mode="dark"] .bg-emerald-50,
+:root[data-theme-mode="dark"] .bg-emerald-100 {
+  background-color: rgba(16, 185, 129, 0.15);
+}
+:root[data-theme-mode="dark"] .border-emerald-200,
+:root[data-theme-mode="dark"] .border-emerald-300 {
+  border-color: rgba(52, 211, 153, 0.35);
+}
+:root[data-theme-mode="dark"] .text-emerald-700,
+:root[data-theme-mode="dark"] .text-emerald-800,
+:root[data-theme-mode="dark"] .text-emerald-900 {
+  color: #6EE7B7;
+}
+:root[data-theme-mode="dark"] .bg-amber-50,
+:root[data-theme-mode="dark"] .bg-amber-100 {
+  background-color: rgba(245, 158, 11, 0.15);
+}
+:root[data-theme-mode="dark"] .border-amber-200,
+:root[data-theme-mode="dark"] .border-amber-300 {
+  border-color: rgba(251, 191, 36, 0.35);
+}
+:root[data-theme-mode="dark"] .text-amber-700,
+:root[data-theme-mode="dark"] .text-amber-800,
+:root[data-theme-mode="dark"] .text-amber-900 {
+  color: #FCD34D;
+}
+:root[data-theme-mode="dark"] .bg-blue-50,
+:root[data-theme-mode="dark"] .bg-blue-100 {
+  background-color: rgba(59, 130, 246, 0.16);
+}
+:root[data-theme-mode="dark"] .border-blue-200,
+:root[data-theme-mode="dark"] .border-blue-300 {
+  border-color: rgba(96, 165, 250, 0.35);
+}
+:root[data-theme-mode="dark"] .text-blue-700,
+:root[data-theme-mode="dark"] .text-blue-900,
+:root[data-theme-mode="dark"] .text-blue-950 {
+  color: #93C5FD;
+}
+:root[data-theme-mode="dark"] .bg-teal-50,
+:root[data-theme-mode="dark"] .bg-teal-50\/70,
+:root[data-theme-mode="dark"] .bg-teal-100 {
+  background-color: rgba(20, 184, 166, 0.16);
+}
+:root[data-theme-mode="dark"] .border-teal-200,
+:root[data-theme-mode="dark"] .border-teal-300 {
+  border-color: rgba(45, 212, 191, 0.35);
+}
+:root[data-theme-mode="dark"] .text-teal-700,
+:root[data-theme-mode="dark"] .text-teal-800,
+:root[data-theme-mode="dark"] .text-teal-900,
+:root[data-theme-mode="dark"] .text-teal-950 {
+  color: #5EEAD4;
+}
+:root[data-theme-mode="dark"] .bg-violet-100 {
+  background-color: rgba(139, 92, 246, 0.18);
+}
+:root[data-theme-mode="dark"] .border-violet-200,
+:root[data-theme-mode="dark"] .border-violet-300 {
+  border-color: rgba(167, 139, 250, 0.35);
+}
+:root[data-theme-mode="dark"] .text-violet-700,
+:root[data-theme-mode="dark"] .text-violet-900 {
+  color: #C4B5FD;
 }

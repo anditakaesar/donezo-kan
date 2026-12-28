@@ -236,7 +236,7 @@ export function NotificationsDrawer({
                   type="button"
                   onClick={() => void handleClickNotification(n)}
                   className={`w-full text-left px-4 py-3.5 flex items-start gap-3 hover:bg-surface-hover transition-colors cursor-pointer ${
-                    n.isRead ? 'bg-white' : 'bg-[#F0FDF9]'
+                    n.isRead ? 'bg-surface-modal' : 'bg-teal-50'
                   }`}
                 >
                   <div className="relative">
@@ -269,7 +269,7 @@ export function NotificationsDrawer({
               type="button"
               disabled={loadingMore}
               onClick={() => void handleLoadMore()}
-              className="w-full h-9 inline-flex items-center justify-center border border-border-light bg-white text-xs font-medium text-text-primary hover:bg-surface-hover disabled:opacity-60 cursor-pointer shadow-block-xs"
+              className="w-full h-9 inline-flex items-center justify-center border border-border-light bg-surface-modal text-xs font-medium text-text-primary hover:bg-surface-hover disabled:opacity-60 cursor-pointer shadow-block-xs"
             >
               {loadingMore ? 'Loading...' : 'Load older notifications'}
             </button>

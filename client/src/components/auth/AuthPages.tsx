@@ -48,7 +48,7 @@ export function buildSSOLoginHref(
 
 function AuthBackdrop({ children }: { children: ReactNode }) {
   return (
-    <div className="relative min-h-screen w-full overflow-hidden bg-[#0E2825] flex flex-col items-center justify-center p-4">
+    <div className="relative min-h-screen w-full overflow-hidden bg-bg-auth flex flex-col items-center justify-center p-4">
       {/* Subtle blocky Kanban columns silhouette */}
       <div
         className="pointer-events-none absolute inset-0 flex items-center justify-center gap-6 opacity-20 px-8"
@@ -115,7 +115,7 @@ function PasswordInput({
         autoComplete={autoComplete}
         minLength={minLength}
         required
-        className="w-full h-10 border border-border-light bg-white px-3 text-sm text-text-primary placeholder:text-text-muted focus:border-brand-action focus:outline-none focus:ring-2 focus:ring-brand-action/20 shadow-block-xs"
+        className="w-full h-10 border border-border-light bg-surface-modal px-3 text-sm text-text-primary placeholder:text-text-muted focus:border-brand-action focus:outline-none focus:ring-2 focus:ring-brand-action/20 shadow-block-xs"
       />
     </div>
   );
@@ -185,7 +185,7 @@ export function FirstRunSetupPage({ onAuthenticated }: { onAuthenticated: (user:
             placeholder="Andita Fahmi"
             autoComplete="name"
             required
-            className="w-full h-10 border border-border-light bg-white px-3 text-sm text-text-primary placeholder:text-text-muted focus:border-brand-action focus:outline-none focus:ring-2 focus:ring-brand-action/20 shadow-block-xs"
+            className="w-full h-10 border border-border-light bg-surface-modal px-3 text-sm text-text-primary placeholder:text-text-muted focus:border-brand-action focus:outline-none focus:ring-2 focus:ring-brand-action/20 shadow-block-xs"
           />
         </div>
 
@@ -201,7 +201,7 @@ export function FirstRunSetupPage({ onAuthenticated }: { onAuthenticated: (user:
             placeholder="admin@example.com"
             autoComplete="email"
             required
-            className="w-full h-10 border border-border-light bg-white px-3 text-sm text-text-primary placeholder:text-text-muted focus:border-brand-action focus:outline-none focus:ring-2 focus:ring-brand-action/20 shadow-block-xs"
+            className="w-full h-10 border border-border-light bg-surface-modal px-3 text-sm text-text-primary placeholder:text-text-muted focus:border-brand-action focus:outline-none focus:ring-2 focus:ring-brand-action/20 shadow-block-xs"
           />
         </div>
 
@@ -321,7 +321,7 @@ export function LoginPage({
           onClick={handleSSOLogin}
           className={`w-full h-10 inline-flex items-center justify-center gap-2 px-4 text-sm font-medium transition-colors cursor-pointer shadow-block-sm ${
             showLocalForm
-              ? 'bg-white border border-border-medium text-text-primary hover:bg-surface-hover'
+              ? 'bg-surface-modal border border-border-medium text-text-primary hover:bg-surface-hover'
               : 'bg-brand-primary border border-brand-primary-hover text-white hover:bg-brand-primary-hover'
           }`}
         >
@@ -354,7 +354,7 @@ export function LoginPage({
               placeholder="you@example.com"
               autoComplete="email"
               required
-              className="w-full h-10 border border-border-light bg-white px-3 text-sm text-text-primary placeholder:text-text-muted focus:border-brand-action focus:outline-none focus:ring-2 focus:ring-brand-action/20 shadow-block-xs"
+              className="w-full h-10 border border-border-light bg-surface-modal px-3 text-sm text-text-primary placeholder:text-text-muted focus:border-brand-action focus:outline-none focus:ring-2 focus:ring-brand-action/20 shadow-block-xs"
             />
           </div>
 
@@ -521,7 +521,7 @@ export function RegisterPage({
                 placeholder="Maya Pratama"
                 autoComplete="name"
                 required
-                className="w-full h-10 border border-border-light bg-white px-3 text-sm text-text-primary focus:border-brand-action focus:outline-none focus:ring-2 focus:ring-brand-action/20 shadow-block-xs"
+                className="w-full h-10 border border-border-light bg-surface-modal px-3 text-sm text-text-primary focus:border-brand-action focus:outline-none focus:ring-2 focus:ring-brand-action/20 shadow-block-xs"
               />
             </div>
 
@@ -537,7 +537,7 @@ export function RegisterPage({
                 placeholder="teammate@company.com"
                 autoComplete="email"
                 required
-                className="w-full h-10 border border-border-light bg-white px-3 text-sm text-text-primary focus:border-brand-action focus:outline-none focus:ring-2 focus:ring-brand-action/20 shadow-block-xs"
+                className="w-full h-10 border border-border-light bg-surface-modal px-3 text-sm text-text-primary focus:border-brand-action focus:outline-none focus:ring-2 focus:ring-brand-action/20 shadow-block-xs"
               />
             </div>
 

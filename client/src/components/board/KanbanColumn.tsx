@@ -125,6 +125,7 @@ export function KanbanColumn({
     return (
       <section
         ref={setNodeRef}
+        data-kanban-column="true"
         style={{
           transform: CSS.Translate.toString(transform),
           transition,
@@ -132,10 +133,10 @@ export function KanbanColumn({
         aria-label={`Drop zone for ${list.title}`}
         className={`${
           fullWidthMobile ? 'w-full' : 'w-[292px] shrink-0'
-        } relative p-3 flex flex-col max-h-full min-h-[160px] border-2 border-dashed border-brand-accent/80 bg-black/25`}
+        } cursor-default relative p-3 flex flex-col max-h-full min-h-[160px] border-2 border-dashed border-brand-accent/80 bg-black/25`}
       >
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-          <span className="border border-brand-accent/50 bg-[#102A27]/90 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-brand-accent shadow-block-xs">
+          <span className="border border-brand-accent/50 bg-bg-topbar-board/95 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-brand-accent shadow-block-xs">
             Drop &ldquo;{list.title}&rdquo; here
           </span>
         </div>
@@ -158,16 +159,17 @@ export function KanbanColumn({
   const style = {
     transform: CSS.Translate.toString(transform),
     transition,
-    backgroundColor: preset.hex,
+    backgroundColor: preset.surface,
   };
 
   return (
     <section
       ref={setNodeRef}
+      data-kanban-column="true"
       style={style}
       className={`${
         fullWidthMobile ? 'w-full' : 'w-[292px] shrink-0'
-      } p-3 flex flex-col max-h-full shadow-block-md border border-black/15`}
+      } cursor-default p-3 flex flex-col max-h-full shadow-block-md border border-border-light`}
     >
       {/* Column Header (Drag Handle) */}
       <div className="flex items-center justify-between gap-2 mb-2.5 px-0.5">
@@ -196,7 +198,7 @@ export function KanbanColumn({
                 }
               }}
               autoFocus
-              className="flex-1 min-w-0 h-7 border border-brand-action bg-white px-2 text-sm font-semibold text-text-primary focus:outline-none"
+              className="flex-1 min-w-0 h-7 border border-brand-action bg-surface-modal px-2 text-sm font-semibold text-text-primary focus:outline-none"
             />
           ) : (
             <h3
@@ -225,7 +227,7 @@ export function KanbanColumn({
             </button>
 
             {menuOpen && (
-              <div className="absolute right-0 top-full mt-1 w-52 bg-white shadow-block-lg border border-border-light py-1.5 z-30">
+              <div className="absolute right-0 top-full mt-1 w-52 bg-surface-modal shadow-block-lg border border-border-light py-1.5 z-30">
                 <button
                   type="button"
                   onClick={() => {
@@ -318,7 +320,7 @@ export function KanbanColumn({
                 }}
                 placeholder="Enter card title..."
                 autoFocus
-                className="w-full border-2 border-brand-action bg-white px-3 py-2 text-xs text-text-primary placeholder:text-text-muted focus:outline-none resize-none shadow-block-xs"
+                className="w-full border-2 border-brand-action bg-surface-modal px-3 py-2 text-xs text-text-primary placeholder:text-text-muted focus:outline-none resize-none shadow-block-xs"
               />
               <div className="flex items-center gap-2">
                 <button
@@ -345,7 +347,7 @@ export function KanbanColumn({
             <button
               type="button"
               onClick={() => setAddingCard(true)}
-              className="w-full h-8 flex items-center gap-1.5 bg-black/6 hover:bg-black/12 border border-black/8 px-3 text-xs font-medium text-text-secondary hover:text-text-primary transition-colors cursor-pointer"
+              className="w-full h-8 flex items-center gap-1.5 bg-surface-modal/65 hover:bg-surface-modal border border-border-light px-3 text-xs font-medium text-text-secondary hover:text-text-primary transition-colors cursor-pointer"
             >
               <Plus className="h-3.5 w-3.5" />
               {cards.length > 0 ? 'Add another card' : 'Add a card'}
@@ -372,7 +374,7 @@ export function KanbanColumnOverlay({
   const preset = getListPreset(list.color);
   return (
     <div
-      style={{ backgroundColor: preset.hex }}
+      style={{ backgroundColor: preset.surface }}
       className="w-[292px] p-3 flex flex-col max-h-[75vh] overflow-hidden shadow-block-lg border-2 border-brand-action pointer-events-none"
     >
       <div className="flex items-center gap-2 mb-2.5 px-0.5 h-7">
@@ -384,7 +386,7 @@ export function KanbanColumnOverlay({
       </div>
       <div className="space-y-2.5 overflow-hidden">
         {cards.slice(0, 6).map((card) => (
-          <div key={card.id} className="bg-white p-3 shadow-block-xs border border-black/10">
+          <div key={card.id} className="bg-surface-modal p-3 shadow-block-xs border border-border-light">
             <CardBody card={card} meta={cardMetaMap.get(card.id) ?? EMPTY_META} />
           </div>
         ))}

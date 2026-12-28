@@ -148,7 +148,7 @@ export function ReauthModal({
                 autoComplete="current-password"
                 required
                 autoFocus={!showSSO}
-                className="w-full h-10 border border-border-light bg-white px-3 text-sm text-text-primary focus:border-brand-action focus:outline-none focus:ring-2 focus:ring-brand-action/20 shadow-block-xs"
+                className="w-full h-10 border border-border-light bg-surface-modal px-3 text-sm text-text-primary focus:border-brand-action focus:outline-none focus:ring-2 focus:ring-brand-action/20 shadow-block-xs"
               />
             </div>
 
@@ -157,7 +157,7 @@ export function ReauthModal({
               disabled={submitting || discarding}
               className={`w-full h-10 inline-flex items-center justify-center border px-4 text-sm font-medium disabled:opacity-60 cursor-pointer shadow-block-sm ${
                 showSSO
-                  ? 'bg-white border-border-medium text-text-primary hover:bg-surface-hover'
+                  ? 'bg-surface-modal border-border-medium text-text-primary hover:bg-surface-hover'
                   : 'bg-brand-primary border-brand-primary-hover text-white hover:bg-brand-primary-hover'
               }`}
             >

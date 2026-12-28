@@ -134,7 +134,7 @@ function CustomFieldValueInput({
               e.currentTarget.blur();
             }
           }}
-          className="w-full h-9 border border-border-light bg-surface-subtle hover:bg-surface-hover focus:bg-white focus:border-brand-action px-3 text-xs font-medium text-text-primary placeholder:text-text-muted/70 focus:outline-none transition-colors shadow-block-xs"
+          className="w-full h-9 border border-border-light bg-surface-subtle hover:bg-surface-hover focus:bg-surface-modal focus:border-brand-action px-3 text-xs font-medium text-text-primary placeholder:text-text-muted/70 focus:outline-none transition-colors shadow-block-xs"
         />
       ) : (
         <div className="w-full min-h-9 flex items-center border border-border-light bg-surface-subtle px-3 py-1.5 text-xs font-medium text-text-primary break-words">
@@ -302,7 +302,7 @@ function SortableCustomFieldGroupBlock({
             </button>
 
             {view !== 'closed' && (
-              <div className="absolute right-0 top-full mt-1.5 w-64 bg-white border border-border-light shadow-block-lg p-3 z-30 space-y-2.5">
+              <div className="absolute right-0 top-full mt-1.5 w-64 bg-surface-modal border border-border-light shadow-block-lg p-3 z-30 space-y-2.5">
                 {/* Popover Header */}
                 <div className="flex items-center justify-between border-b border-border-light pb-2">
                   <div className="flex items-center gap-1 min-w-0">
@@ -350,7 +350,7 @@ function SortableCustomFieldGroupBlock({
                         onChange={(e) => setSearch(e.target.value)}
                         placeholder="Search custom fields..."
                         autoFocus
-                        className="w-full h-8 border border-border-light bg-white pl-8 pr-2.5 text-xs text-text-primary placeholder:text-text-muted focus:border-brand-action focus:outline-none"
+                        className="w-full h-8 border border-border-light bg-surface-modal pl-8 pr-2.5 text-xs text-text-primary placeholder:text-text-muted focus:border-brand-action focus:outline-none"
                       />
                     </div>
 
@@ -430,7 +430,7 @@ function SortableCustomFieldGroupBlock({
                         maxLength={120}
                         required
                         autoFocus
-                        className="w-full h-8 border border-brand-action bg-white px-2.5 text-xs text-text-primary focus:outline-none"
+                        className="w-full h-8 border border-brand-action bg-surface-modal px-2.5 text-xs text-text-primary focus:outline-none"
                       />
                     </div>
                     <BlockySwitch
@@ -462,7 +462,7 @@ function SortableCustomFieldGroupBlock({
                         maxLength={120}
                         required
                         autoFocus
-                        className="w-full h-8 border border-brand-action bg-white px-2.5 text-xs text-text-primary focus:outline-none"
+                        className="w-full h-8 border border-brand-action bg-surface-modal px-2.5 text-xs text-text-primary focus:outline-none"
                       />
                     </div>
                     <BlockySwitch
@@ -509,7 +509,7 @@ function SortableCustomFieldGroupBlock({
                         maxLength={120}
                         required
                         autoFocus
-                        className="w-full h-8 border border-brand-action bg-white px-2.5 text-xs text-text-primary focus:outline-none"
+                        className="w-full h-8 border border-brand-action bg-surface-modal px-2.5 text-xs text-text-primary focus:outline-none"
                       />
                     </div>
                     <button

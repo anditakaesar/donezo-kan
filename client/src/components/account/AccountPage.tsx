@@ -5,10 +5,13 @@ import {
   LogOut,
   Monitor,
   MonitorSmartphone,
+  Moon,
+  Palette,
   RefreshCw,
   ShieldCheck,
   SlidersHorizontal,
   Smartphone,
+  Sun,
   Terminal,
   Trash2,
   User as UserIcon,
@@ -17,6 +20,7 @@ import { ApiError, defaultApiClient } from '../../api/client';
 import type { SSOStatus, User, UserPreferences, UserSessionSummary } from '../../types/auth';
 import { formatRelativeTime } from '../../ui/presets';
 import { buildAccountUrl, navigate, type AccountSection } from '../../ui/router';
+import { useTheme } from '../../ui/themes';
 import { parseUserAgent, type DeviceKind } from '../../ui/userAgent';
 import { Avatar } from '../ui/Primitives';
 
@@ -47,7 +51,7 @@ const NAV_ITEMS: Array<{
   {
     id: 'preferences',
     label: 'Preferences',
-    description: 'Alerts & local cache',
+    description: 'Theme, alerts & cache',
     icon: SlidersHorizontal,
   },
 ];
@@ -95,10 +99,10 @@ export function AccountPage({
     <div className="min-h-[calc(100vh-52px)] bg-bg-projects px-4 sm:px-8 py-8">
       <div className="max-w-5xl mx-auto space-y-6">
         <div>
-          <h1 className="text-2xl font-bold text-text-inverse">Account Settings</h1>
-          <p className="mt-1 text-xs text-text-inverse-muted">
-            Manage your display name, password, active devices, notification preferences, and local
-            offline cache.
+          <h1 className="text-2xl font-bold text-text-projects">Account Settings</h1>
+          <p className="mt-1 text-xs text-text-projects-muted">
+            Manage your display name, password, active devices, theme, notification preferences, and
+            local offline cache.
           </p>
         </div>
 
@@ -108,7 +112,7 @@ export function AccountPage({
             aria-label="Account sections"
             className="w-full md:w-56 shrink-0 bg-surface-modal border border-border-light shadow-block-md"
           >
-            <div className="grid grid-cols-2 md:grid-cols-1 divide-y divide-border-light">
+            <div className="grid grid-cols-2 md:grid-cols-1">
               {NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
                 const active = section === item.id;
@@ -117,7 +121,7 @@ export function AccountPage({
                     key={item.id}
                     type="button"
                     onClick={() => navigate(buildAccountUrl(item.id))}
-                    className={`w-full flex items-center gap-3 px-4 py-3 text-left transition-colors cursor-pointer border-l-3 ${
+                    className={`w-full flex items-center gap-2.5 md:gap-3 px-3.5 md:px-4 py-3 text-left transition-colors cursor-pointer border-l-3 border-b border-border-light odd:border-r md:odd:border-r-0 [&:nth-last-child(-n+2)]:border-b-0 md:[&:nth-last-child(-n+2)]:border-b md:last:border-b-0 ${
                       active
                         ? 'bg-surface-subtle border-l-brand-primary text-text-primary'
                         : 'bg-surface-modal border-l-transparent text-text-secondary hover:bg-surface-hover hover:text-text-primary'
@@ -296,7 +300,7 @@ function ProfileSection({
               }}
               maxLength={120}
               required
-              className="w-full h-9 border border-border-light bg-white px-3 text-xs text-text-primary focus:border-brand-action focus:outline-none focus:ring-2 focus:ring-brand-action/20 shadow-block-xs"
+              className="w-full h-9 border border-border-light bg-surface-modal px-3 text-xs text-text-primary focus:border-brand-action focus:outline-none focus:ring-2 focus:ring-brand-action/20 shadow-block-xs"
             />
             <p className="mt-1 text-[11px] text-text-muted">1 to 120 characters.</p>
           </div>
@@ -463,7 +467,7 @@ function SecuritySection({
               onChange={(e) => setCurrentPassword(e.target.value)}
               autoComplete="current-password"
               required
-              className="w-full h-9 border border-border-light bg-white px-3 text-xs text-text-primary focus:border-brand-action focus:outline-none focus:ring-2 focus:ring-brand-action/20 shadow-block-xs"
+              className="w-full h-9 border border-border-light bg-surface-modal px-3 text-xs text-text-primary focus:border-brand-action focus:outline-none focus:ring-2 focus:ring-brand-action/20 shadow-block-xs"
             />
           </div>
 
@@ -483,7 +487,7 @@ function SecuritySection({
                 autoComplete="new-password"
                 minLength={12}
                 required
-                className="w-full h-9 border border-border-light bg-white px-3 text-xs text-text-primary focus:border-brand-action focus:outline-none focus:ring-2 focus:ring-brand-action/20 shadow-block-xs"
+                className="w-full h-9 border border-border-light bg-surface-modal px-3 text-xs text-text-primary focus:border-brand-action focus:outline-none focus:ring-2 focus:ring-brand-action/20 shadow-block-xs"
               />
               <p className="mt-1 text-[11px] text-text-muted">Minimum 12 characters.</p>
             </div>
@@ -503,7 +507,7 @@ function SecuritySection({
                 autoComplete="new-password"
                 minLength={12}
                 required
-                className="w-full h-9 border border-border-light bg-white px-3 text-xs text-text-primary focus:border-brand-action focus:outline-none focus:ring-2 focus:ring-brand-action/20 shadow-block-xs"
+                className="w-full h-9 border border-border-light bg-surface-modal px-3 text-xs text-text-primary focus:border-brand-action focus:outline-none focus:ring-2 focus:ring-brand-action/20 shadow-block-xs"
               />
             </div>
           </div>
@@ -617,7 +621,7 @@ function SessionsSection() {
             type="button"
             onClick={() => void handleRevokeOthers()}
             disabled={revokingOthers || otherSessionsCount === 0}
-            className="h-8 inline-flex items-center justify-center gap-1.5 border border-red-300 bg-white px-3 text-xs font-medium text-status-danger hover:bg-red-50 disabled:opacity-50 cursor-pointer shadow-block-xs"
+            className="h-8 inline-flex items-center justify-center gap-1.5 border border-red-300 bg-surface-modal px-3 text-xs font-medium text-status-danger hover:bg-red-50 disabled:opacity-50 cursor-pointer shadow-block-xs"
           >
             <LogOut className="h-3.5 w-3.5" />
             {revokingOthers ? 'Signing out...' : 'Sign out all other devices'}
@@ -690,7 +694,7 @@ function SessionsSection() {
                       type="button"
                       disabled={busy || revokingOthers}
                       onClick={() => void handleRevokeOne(session)}
-                      className="h-8 inline-flex items-center justify-center gap-1.5 border border-red-200 bg-white px-3 text-xs font-medium text-status-danger hover:bg-red-50 disabled:opacity-50 cursor-pointer shadow-block-xs"
+                      className="h-8 inline-flex items-center justify-center gap-1.5 border border-red-200 bg-surface-modal px-3 text-xs font-medium text-status-danger hover:bg-red-50 disabled:opacity-50 cursor-pointer shadow-block-xs"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                       {busy ? 'Revoking...' : 'Revoke'}
@@ -715,6 +719,7 @@ function PreferencesSection({
   onPreferencesUpdated: (prefs: UserPreferences) => void;
   onSignOutAndWipe: () => Promise<void>;
 }) {
+  const { themeId, theme, setTheme, themes } = useTheme();
   const [subscribeOwn, setSubscribeOwn] = useState(preferences?.subscribeToOwnCards ?? true);
   const [subscribeCommenting, setSubscribeCommenting] = useState(
     preferences?.subscribeWhenCommenting ?? true,
@@ -763,6 +768,122 @@ function PreferencesSection({
 
   return (
     <div className="space-y-6">
+      <section className="bg-surface-modal text-text-primary border border-border-light shadow-block-md">
+        <div className="px-5 py-4 border-b border-border-light flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <Palette className="h-4 w-4 text-brand-primary shrink-0" />
+            <div>
+              <h2 className="text-[15px] font-semibold text-text-primary">Appearance &amp; Theme</h2>
+              <p className="text-xs text-text-secondary">
+                Choose a workspace palette. Saved locally in this browser and applied instantly.
+              </p>
+            </div>
+          </div>
+          <span className="h-6 inline-flex items-center bg-surface-subtle border border-border-light px-2.5 text-[11px] font-semibold text-text-primary">
+            {theme.name}
+          </span>
+        </div>
+
+        <div className="p-5 space-y-5">
+          {(['light', 'dark'] as const).map((groupMode) => {
+            const groupThemes = themes.filter((t) => t.mode === groupMode);
+            return (
+              <div key={groupMode} className="space-y-2.5">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-text-muted">
+                  {groupMode === 'dark' ? (
+                    <Moon className="h-3.5 w-3.5" />
+                  ) : (
+                    <Sun className="h-3.5 w-3.5" />
+                  )}
+                  <span>
+                    {groupMode === 'dark' ? 'Dark Mode (2)' : 'Light & Professional (4)'}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {groupThemes.map((t) => {
+                    const active = t.id === themeId;
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => setTheme(t.id)}
+                        aria-pressed={active}
+                        className={`text-left border p-3 transition-all cursor-pointer shadow-block-xs ${
+                          active
+                            ? 'border-brand-primary bg-surface-subtle ring-1 ring-brand-primary'
+                            : 'border-border-light bg-surface-modal hover:border-brand-primary/60 hover:bg-surface-hover'
+                        }`}
+                      >
+                        {/* Mini Blocky Kanban Workspace Preview */}
+                        <div
+                          className="h-14 border border-border-light overflow-hidden flex flex-col mb-2.5"
+                          aria-hidden="true"
+                        >
+                          <div
+                            className="h-3.5 px-2 flex items-center justify-between"
+                            style={{ backgroundColor: t.preview.topbar }}
+                          >
+                            <span
+                              className="h-1.5 w-6"
+                              style={{ backgroundColor: t.preview.accent }}
+                            />
+                            <span className="flex items-center gap-1">
+                              <span className="h-1.5 w-1.5 bg-white/50" />
+                              <span className="h-1.5 w-1.5 bg-white/50" />
+                            </span>
+                          </div>
+                          <div
+                            className="flex-1 p-1.5 grid grid-cols-3 gap-1.5"
+                            style={{ backgroundColor: t.preview.canvas }}
+                          >
+                            <div
+                              className="border border-black/15 p-1 space-y-1"
+                              style={{ backgroundColor: t.preview.surface }}
+                            >
+                              <div
+                                className="h-1.5 w-3/4"
+                                style={{ backgroundColor: t.preview.accent }}
+                              />
+                              <div className="h-1 w-full bg-slate-400/40" />
+                            </div>
+                            <div
+                              className="border border-black/15 p-1 space-y-1"
+                              style={{ backgroundColor: t.preview.surface }}
+                            >
+                              <div className="h-1.5 w-2/3 bg-slate-400/50" />
+                              <div className="h-1 w-4/5 bg-slate-400/35" />
+                            </div>
+                            <div
+                              className="border border-black/15 p-1 space-y-1"
+                              style={{ backgroundColor: t.preview.surface }}
+                            >
+                              <div className="h-1.5 w-1/2 bg-slate-400/45" />
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-text-primary">{t.name}</span>
+                          {active && (
+                            <span className="h-5 inline-flex items-center gap-1 bg-brand-primary px-1.5 text-[10px] font-semibold text-white">
+                              <Check className="h-3 w-3" /> Active
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-1 text-[11px] leading-snug text-text-secondary">
+                          {t.tagline}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
       <section className="bg-surface-modal text-text-primary border border-border-light shadow-block-md">
         <div className="px-5 py-4 border-b border-border-light">
           <h2 className="text-[15px] font-semibold text-text-primary">Notification Preferences</h2>
@@ -833,7 +954,7 @@ function PreferencesSection({
                   setLocale(e.target.value);
                   if (savedNotice) setSavedNotice(false);
                 }}
-                className="h-9 border border-border-light bg-white px-3 text-xs text-text-primary focus:border-brand-action focus:outline-none shadow-block-xs"
+                className="h-9 border border-border-light bg-surface-modal px-3 text-xs text-text-primary focus:border-brand-action focus:outline-none shadow-block-xs"
               >
                 <option value="en">English (en)</option>
                 <option value="id">Bahasa Indonesia (id)</option>
@@ -881,7 +1002,7 @@ function PreferencesSection({
             type="button"
             disabled={signingOut}
             onClick={() => void handleSignOut()}
-            className="h-9 inline-flex items-center justify-center gap-1.5 border border-red-300 bg-white px-4 text-xs font-medium text-status-danger hover:bg-red-50 disabled:opacity-60 cursor-pointer shrink-0 shadow-block-xs"
+            className="h-9 inline-flex items-center justify-center gap-1.5 border border-red-300 bg-surface-modal px-4 text-xs font-medium text-status-danger hover:bg-red-50 disabled:opacity-60 cursor-pointer shrink-0 shadow-block-xs"
           >
             <LogOut className="h-3.5 w-3.5" />
             {signingOut ? 'Signing out...' : 'Sign out & clear local cache'}

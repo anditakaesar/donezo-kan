@@ -1,17 +1,54 @@
 export interface ListColorPreset {
   name: string;
   hex: string;
+  surface: string;
   dot: string;
   border: string;
 }
 
 export const LIST_COLOR_PRESETS: ListColorPreset[] = [
-  { name: 'Neutral', hex: '#E5E8EC', dot: '#64748B', border: '#CBD5E1' },
-  { name: 'Warm Stone', hex: '#DEDDD7', dot: '#78716C', border: '#C7C5BD' },
-  { name: 'Soft Rose', hex: '#F5C6D4', dot: '#E11D48', border: '#ECA7BC' },
-  { name: 'Soft Sage', hex: '#DBE7B5', dot: '#65A30D', border: '#C5D88F' },
-  { name: 'Soft Sky', hex: '#CDE3F5', dot: '#0284C7', border: '#A7CFEB' },
-  { name: 'Soft Amber', hex: '#F6E3B4', dot: '#D97706', border: '#E8CB82' },
+  {
+    name: 'Neutral',
+    hex: '#E5E8EC',
+    surface: 'var(--color-list-neutral)',
+    dot: '#64748B',
+    border: '#CBD5E1',
+  },
+  {
+    name: 'Warm Stone',
+    hex: '#DEDDD7',
+    surface: 'var(--color-list-warm-stone)',
+    dot: '#78716C',
+    border: '#C7C5BD',
+  },
+  {
+    name: 'Soft Rose',
+    hex: '#F5C6D4',
+    surface: 'var(--color-list-soft-rose)',
+    dot: '#E11D48',
+    border: '#ECA7BC',
+  },
+  {
+    name: 'Soft Sage',
+    hex: '#DBE7B5',
+    surface: 'var(--color-list-soft-sage)',
+    dot: '#65A30D',
+    border: '#C5D88F',
+  },
+  {
+    name: 'Soft Sky',
+    hex: '#CDE3F5',
+    surface: 'var(--color-list-soft-sky)',
+    dot: '#0284C7',
+    border: '#A7CFEB',
+  },
+  {
+    name: 'Soft Amber',
+    hex: '#F6E3B4',
+    surface: 'var(--color-list-soft-amber)',
+    dot: '#D97706',
+    border: '#E8CB82',
+  },
 ];
 
 export interface LabelColorPreset {
@@ -68,7 +105,7 @@ export function getListPreset(color?: string | null): ListColorPreset {
   if (match) {
     return match;
   }
-  return { name: 'Custom', hex: color, dot: '#475569', border: '#CBD5E1' };
+  return { name: 'Custom', hex: color, surface: color, dot: '#475569', border: '#CBD5E1' };
 }
 
 export function isLightHex(hex: string): boolean {

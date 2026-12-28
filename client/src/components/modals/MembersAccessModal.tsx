@@ -242,7 +242,7 @@ export function MembersAccessModal({
                   : 'Enter registered user email...'
               }
               required
-              className="flex-1 h-9 border border-border-light bg-white px-3 text-xs text-text-primary placeholder:text-text-muted focus:border-brand-action focus:outline-none focus:ring-2 focus:ring-brand-action/20 shadow-block-xs"
+              className="flex-1 h-9 border border-border-light bg-surface-modal px-3 text-xs text-text-primary placeholder:text-text-muted focus:border-brand-action focus:outline-none focus:ring-2 focus:ring-brand-action/20 shadow-block-xs"
             />
             {tab === 'board' && addableProjectMembers.length > 0 && (
               <datalist id="project-member-emails">
@@ -258,7 +258,7 @@ export function MembersAccessModal({
               <select
                 value={newBoardRole}
                 onChange={(e) => setNewBoardRole(e.target.value as BoardRole)}
-                className="h-9 border border-border-light bg-white px-3 text-xs text-text-primary cursor-pointer shadow-block-xs"
+                className="h-9 border border-border-light bg-surface-modal px-3 text-xs text-text-primary cursor-pointer shadow-block-xs"
               >
                 <option value="owner">Owner</option>
                 <option value="editor">Editor</option>
@@ -268,7 +268,7 @@ export function MembersAccessModal({
               <select
                 value={newProjectRole}
                 onChange={(e) => setNewProjectRole(e.target.value as ProjectRole)}
-                className="h-9 border border-border-light bg-white px-3 text-xs text-text-primary cursor-pointer shadow-block-xs"
+                className="h-9 border border-border-light bg-surface-modal px-3 text-xs text-text-primary cursor-pointer shadow-block-xs"
               >
                 <option value="owner">Owner</option>
                 <option value="admin">Admin</option>
@@ -374,7 +374,7 @@ export function MembersAccessModal({
                                     m.canComment,
                                   )
                                 }
-                                className="h-8 border border-border-light bg-white px-2.5 text-xs text-text-primary cursor-pointer shadow-block-xs"
+                                className="h-8 border border-border-light bg-surface-modal px-2.5 text-xs text-text-primary cursor-pointer shadow-block-xs"
                               >
                                 <option value="owner">Owner</option>
                                 <option value="editor">Editor</option>
@@ -384,7 +384,7 @@ export function MembersAccessModal({
                                 type="button"
                                 disabled={busy}
                                 onClick={() => void handleRemoveBoardMember(m.userId)}
-                                className="h-8 inline-flex items-center justify-center border border-border-light bg-white px-3 text-xs text-text-secondary hover:border-red-300 hover:bg-red-50 hover:text-status-danger cursor-pointer shadow-block-xs"
+                                className="h-8 inline-flex items-center justify-center border border-border-light bg-surface-modal px-3 text-xs text-text-secondary hover:border-red-300 hover:bg-red-50 hover:text-status-danger cursor-pointer shadow-block-xs"
                               >
                                 Remove
                               </button>
@@ -435,7 +435,7 @@ export function MembersAccessModal({
                             onChange={(e) =>
                               void handleUpdateProjectMember(pm.userId, e.target.value as ProjectRole)
                             }
-                            className="h-8 border border-border-light bg-white px-2.5 text-xs text-text-primary cursor-pointer shadow-block-xs"
+                            className="h-8 border border-border-light bg-surface-modal px-2.5 text-xs text-text-primary cursor-pointer shadow-block-xs"
                           >
                             <option value="owner">Owner</option>
                             <option value="admin">Admin</option>
@@ -446,7 +446,7 @@ export function MembersAccessModal({
                             disabled={busy}
                             onClick={() => void handleRemoveProjectMember(pm.userId)}
                             aria-label={`Remove ${pm.name}`}
-                            className="h-8 w-8 inline-flex items-center justify-center border border-border-light bg-white text-text-secondary hover:border-red-300 hover:bg-red-50 hover:text-status-danger cursor-pointer shadow-block-xs"
+                            className="h-8 w-8 inline-flex items-center justify-center border border-border-light bg-surface-modal text-text-secondary hover:border-red-300 hover:bg-red-50 hover:text-status-danger cursor-pointer shadow-block-xs"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>

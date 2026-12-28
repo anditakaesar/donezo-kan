@@ -148,7 +148,7 @@ export function BaseCustomFieldGroupsModal({
                 maxLength={120}
                 required
                 autoFocus
-                className="w-full h-9 border border-border-light bg-white px-3 text-xs text-text-primary focus:border-brand-action focus:outline-none shadow-block-xs"
+                className="w-full h-9 border border-border-light bg-surface-modal px-3 text-xs text-text-primary focus:border-brand-action focus:outline-none shadow-block-xs"
               />
             </div>
 
@@ -162,7 +162,7 @@ export function BaseCustomFieldGroupsModal({
                   {fieldsDraft.map((f, idx) => (
                     <div
                       key={idx}
-                      className="flex items-center gap-2 border border-border-light bg-white px-2.5 py-1.5"
+                      className="flex items-center gap-2 border border-border-light bg-surface-modal px-2.5 py-1.5"
                     >
                       <input
                         type="text"
@@ -221,9 +221,9 @@ export function BaseCustomFieldGroupsModal({
                   }}
                   placeholder="Add field name..."
                   maxLength={120}
-                  className="flex-1 min-w-[140px] h-8 border border-border-light bg-white px-2.5 text-xs text-text-primary focus:border-brand-action focus:outline-none"
+                  className="flex-1 min-w-[140px] h-8 border border-border-light bg-surface-modal px-2.5 text-xs text-text-primary focus:border-brand-action focus:outline-none"
                 />
-                <label className="h-8 inline-flex items-center gap-1.5 border border-border-light bg-white px-2.5 text-[11px] font-medium text-text-secondary cursor-pointer">
+                <label className="h-8 inline-flex items-center gap-1.5 border border-border-light bg-surface-modal px-2.5 text-[11px] font-medium text-text-secondary cursor-pointer">
                   <input
                     type="checkbox"
                     checked={newFieldFront}
@@ -236,7 +236,7 @@ export function BaseCustomFieldGroupsModal({
                   type="button"
                   disabled={!newFieldTitle.trim()}
                   onClick={handleAddDraftField}
-                  className="h-8 px-3 inline-flex items-center gap-1 border border-border-light bg-white hover:bg-surface-hover text-xs font-medium text-text-primary disabled:opacity-50 cursor-pointer shadow-block-xs"
+                  className="h-8 px-3 inline-flex items-center gap-1 border border-border-light bg-surface-modal hover:bg-surface-hover text-xs font-medium text-text-primary disabled:opacity-50 cursor-pointer shadow-block-xs"
                 >
                   <Plus className="h-3.5 w-3.5" /> Add
                 </button>
@@ -247,7 +247,7 @@ export function BaseCustomFieldGroupsModal({
               <button
                 type="button"
                 onClick={resetEditor}
-                className="h-8 px-3.5 border border-border-light bg-white text-xs font-medium text-text-secondary hover:bg-surface-hover cursor-pointer"
+                className="h-8 px-3.5 border border-border-light bg-surface-modal text-xs font-medium text-text-secondary hover:bg-surface-hover cursor-pointer"
               >
                 Cancel
               </button>
@@ -283,7 +283,7 @@ export function BaseCustomFieldGroupsModal({
                           {bg.fields.map((f, idx) => (
                             <span
                               key={idx}
-                              className="inline-flex items-center gap-1 border border-border-light bg-white px-2 py-0.5 text-[11px] text-text-secondary"
+                              className="inline-flex items-center gap-1 border border-border-light bg-surface-modal px-2 py-0.5 text-[11px] text-text-secondary"
                             >
                               {f.name}
                               {f.showOnFrontOfCard && (
@@ -302,7 +302,7 @@ export function BaseCustomFieldGroupsModal({
                           type="button"
                           onClick={() => startEdit(bg)}
                           aria-label={`Edit ${bg.name}`}
-                          className="h-8 w-8 inline-flex items-center justify-center border border-border-light bg-white hover:bg-surface-hover text-text-secondary hover:text-text-primary cursor-pointer"
+                          className="h-8 w-8 inline-flex items-center justify-center border border-border-light bg-surface-modal hover:bg-surface-hover text-text-secondary hover:text-text-primary cursor-pointer"
                         >
                           <Pencil className="h-3.5 w-3.5" />
                         </button>

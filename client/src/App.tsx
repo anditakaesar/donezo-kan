@@ -255,7 +255,7 @@ export default function App() {
 
   if (booting) {
     return (
-      <div className="min-h-screen bg-[#0E2825] flex items-center justify-center text-sm text-teal-100">
+      <div className="min-h-screen bg-bg-auth flex items-center justify-center text-sm text-text-inverse">
         Loading Donezo...
       </div>
     );

@@ -211,7 +211,7 @@ export function KanbanCard({
       <div
         ref={setNodeRef}
         style={style}
-        className="border-2 border-dashed border-slate-500/70 bg-slate-900/12 p-3 min-h-[68px]"
+        className="border-2 border-dashed border-border-light bg-surface-subtle/70 p-3 min-h-[68px]"
       >
         <div className="opacity-0 pointer-events-none">
           <CardBody card={card} meta={meta} />
@@ -235,7 +235,7 @@ export function KanbanCard({
           onOpen(card.id);
         }
       }}
-      className={`bg-white p-3 shadow-block-xs border border-black/10 hover:border-brand-primary/60 hover:shadow-block-sm transition-shadow select-none ${
+      className={`bg-surface-modal p-3 shadow-block-xs border border-border-light hover:border-brand-primary/70 hover:shadow-block-sm transition-shadow select-none ${
         canWrite ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
       }`}
     >
@@ -252,7 +252,7 @@ export function KanbanCardOverlay({
   meta: CardDisplayMeta;
 }) {
   return (
-    <div className="w-[268px] bg-white p-3 shadow-block-lg border-2 border-brand-action pointer-events-none">
+    <div className="w-[268px] bg-surface-modal p-3 shadow-block-lg border-2 border-brand-action pointer-events-none">
       <CardBody card={card} meta={meta} />
     </div>
   );

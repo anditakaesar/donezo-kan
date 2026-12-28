@@ -377,7 +377,7 @@ export function CardAttachmentsSection({
                         type="button"
                         onClick={() => setLightboxItem(att)}
                         title={`Preview ${att.filename}`}
-                        className="h-11 w-14 shrink-0 border border-border-light bg-white overflow-hidden cursor-pointer hover:border-brand-action focus:outline-none focus:ring-2 focus:ring-brand-action/30"
+                        className="h-11 w-14 shrink-0 border border-border-light bg-surface-modal overflow-hidden cursor-pointer hover:border-brand-action focus:outline-none focus:ring-2 focus:ring-brand-action/30"
                       >
                         <img
                           src={inlineUrl}
@@ -390,7 +390,7 @@ export function CardAttachmentsSection({
                       <a
                         href={downloadUrl}
                         download={att.filename}
-                        className="h-11 w-14 shrink-0 border border-border-light bg-white flex flex-col items-center justify-center gap-0.5 text-text-secondary hover:border-brand-action hover:text-text-primary"
+                        className="h-11 w-14 shrink-0 border border-border-light bg-surface-modal flex flex-col items-center justify-center gap-0.5 text-text-secondary hover:border-brand-action hover:text-text-primary"
                         title={`Download ${att.filename}`}
                       >
                         {isArchiveExt(att.filename) ? (
@@ -435,7 +435,7 @@ export function CardAttachmentsSection({
                         href={downloadUrl}
                         download={att.filename}
                         title={`Download ${att.filename}`}
-                        className="h-8 px-2.5 inline-flex items-center gap-1 border border-border-light bg-white hover:bg-surface-hover text-xs font-medium text-text-primary shadow-block-xs"
+                        className="h-8 px-2.5 inline-flex items-center gap-1 border border-border-light bg-surface-modal hover:bg-surface-hover text-xs font-medium text-text-primary shadow-block-xs"
                       >
                         <Download className="h-3.5 w-3.5" />
                         <span className="hidden sm:inline">Download</span>
@@ -476,7 +476,7 @@ export function CardAttachmentsSection({
             if (e.target === e.currentTarget) setLightboxItem(null);
           }}
         >
-          <div className="max-w-5xl w-full max-h-[90vh] flex flex-col bg-white border border-border-light shadow-block-lg">
+          <div className="max-w-5xl w-full max-h-[90vh] flex flex-col bg-surface-modal border border-border-light shadow-block-lg">
             <div className="flex items-center justify-between gap-3 px-4 py-2.5 border-b border-border-light bg-surface-subtle shrink-0">
               <div className="min-w-0">
                 <p className="text-xs font-semibold text-text-primary truncate">
@@ -497,7 +497,7 @@ export function CardAttachmentsSection({
                   )}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="h-8 px-2.5 inline-flex items-center gap-1.5 border border-border-light bg-white hover:bg-surface-hover text-xs font-medium text-text-primary shadow-block-xs"
+                  className="h-8 px-2.5 inline-flex items-center gap-1.5 border border-border-light bg-surface-modal hover:bg-surface-hover text-xs font-medium text-text-primary shadow-block-xs"
                 >
                   <ExternalLink className="h-3.5 w-3.5" /> Open
                 </a>
@@ -517,7 +517,7 @@ export function CardAttachmentsSection({
                   type="button"
                   onClick={() => setLightboxItem(null)}
                   aria-label="Close image preview"
-                  className="h-8 w-8 inline-flex items-center justify-center border border-border-light bg-white hover:bg-surface-hover text-text-secondary hover:text-text-primary cursor-pointer shadow-block-xs"
+                  className="h-8 w-8 inline-flex items-center justify-center border border-border-light bg-surface-modal hover:bg-surface-hover text-text-secondary hover:text-text-primary cursor-pointer shadow-block-xs"
                 >
                   <X className="h-4 w-4" />
                 </button>
