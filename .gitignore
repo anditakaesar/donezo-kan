@@ -24,3 +24,4 @@ server/internal/web/dist/*
 
 # plugins
 .agents/
+server/data/attachments/*

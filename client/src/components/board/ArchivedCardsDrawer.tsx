@@ -31,6 +31,7 @@ import {
 } from '../../ui/presets';
 import { Avatar } from '../ui/Primitives';
 import { CardAttachmentsSection } from './CardAttachmentsSection';
+import { CardCustomFieldsSection } from './CardCustomFieldsSection';
 
 type EnqueueFn = <T extends MutableOpType>(type: T, payload: OpPayloadMap[T]) => Promise<unknown>;
 
@@ -453,6 +454,16 @@ export function ArchivedCardsDrawer({
                       );
                     })}
                   </section>
+                )}
+
+                {/* Custom Fields (Read-Only) */}
+                {(detail.customFieldGroups ?? []).length > 0 && (
+                  <CardCustomFieldsSection
+                    groups={detail.customFieldGroups ?? []}
+                    fields={detail.customFields ?? []}
+                    canWrite={false}
+                    readOnly
+                  />
                 )}
 
                 {/* Attachments (Read-Only) */}

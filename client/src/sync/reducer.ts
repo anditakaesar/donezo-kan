@@ -1,9 +1,12 @@
 import type {
+  BaseCustomFieldGroupEntity,
   BoardSnapshot,
   CardAssigneeEntity,
   CardEntity,
   CardLabelEntity,
   CommentEntity,
+  CustomFieldEntity,
+  CustomFieldGroupEntity,
   LabelEntity,
   ListEntity,
   TaskEntity,
@@ -66,12 +69,35 @@ function sortComments(comments: readonly CommentEntity[]): CommentEntity[] {
   });
 }
 
+function sortCustomFieldGroups(
+  groups: readonly CustomFieldGroupEntity[],
+): CustomFieldGroupEntity[] {
+  return [...groups].sort((a, b) => {
+    if (a.cardId < b.cardId) return -1;
+    if (a.cardId > b.cardId) return 1;
+    return comparePositioned(a, b);
+  });
+}
+
+function sortCustomFields(fields: readonly CustomFieldEntity[]): CustomFieldEntity[] {
+  return [...fields].sort((a, b) => {
+    if (a.groupId < b.groupId) return -1;
+    if (a.groupId > b.groupId) return 1;
+    return comparePositioned(a, b);
+  });
+}
+
 function removeCardsAndChildren(snapshot: BoardSnapshot, removedCardIds: Set<string>): BoardSnapshot {
   if (removedCardIds.size === 0) {
     return snapshot;
   }
   const removedTaskListIds = new Set(
     snapshot.taskLists.filter((tl) => removedCardIds.has(tl.cardId)).map((tl) => tl.id),
+  );
+  const removedGroupIds = new Set(
+    (snapshot.customFieldGroups ?? [])
+      .filter((g) => removedCardIds.has(g.cardId))
+      .map((g) => g.id),
   );
   return {
     ...snapshot,
@@ -85,6 +111,10 @@ function removeCardsAndChildren(snapshot: BoardSnapshot, removedCardIds: Set<str
         t.linkedCardId && removedCardIds.has(t.linkedCardId) ? { ...t, linkedCardId: null } : t,
       ),
     comments: snapshot.comments.filter((cm) => !removedCardIds.has(cm.cardId)),
+    customFieldGroups: (snapshot.customFieldGroups ?? []).filter(
+      (g) => !removedCardIds.has(g.cardId),
+    ),
+    customFields: (snapshot.customFields ?? []).filter((f) => !removedGroupIds.has(f.groupId)),
   };
 }
 
@@ -112,6 +142,14 @@ function removeTaskListAndTasks(snapshot: BoardSnapshot, taskListId: string): Bo
     ...snapshot,
     taskLists: snapshot.taskLists.filter((tl) => tl.id !== taskListId),
     tasks: snapshot.tasks.filter((t) => t.taskListId !== taskListId),
+  };
+}
+
+function removeCustomFieldGroupAndFields(snapshot: BoardSnapshot, groupId: string): BoardSnapshot {
+  return {
+    ...snapshot,
+    customFieldGroups: (snapshot.customFieldGroups ?? []).filter((g) => g.id !== groupId),
+    customFields: (snapshot.customFields ?? []).filter((f) => f.groupId !== groupId),
   };
 }
 
@@ -257,6 +295,16 @@ export function applyServerEvent(snapshot: BoardSnapshot, event: BoardEvent): Bo
       for (const cm of restoredComments) {
         comments = upsertById(comments, cm);
       }
+      const restoredGroups = (p.customFieldGroups as CustomFieldGroupEntity[] | undefined) ?? [];
+      const restoredFields = (p.customFields as CustomFieldEntity[] | undefined) ?? [];
+      let customFieldGroups = next.customFieldGroups ?? [];
+      for (const grp of restoredGroups) {
+        customFieldGroups = upsertById(customFieldGroups, grp);
+      }
+      let customFields = next.customFields ?? [];
+      for (const cf of restoredFields) {
+        customFields = upsertById(customFields, cf);
+      }
 
       return {
         ...next,
@@ -266,6 +314,8 @@ export function applyServerEvent(snapshot: BoardSnapshot, event: BoardEvent): Bo
         taskLists: sortTaskLists(taskLists),
         tasks: sortTasks(tasks),
         comments: sortComments(comments),
+        customFieldGroups: sortCustomFieldGroups(customFieldGroups),
+        customFields: sortCustomFields(customFields),
       };
     }
 
@@ -423,6 +473,108 @@ export function applyServerEvent(snapshot: BoardSnapshot, event: BoardEvent): Bo
       return next;
     }
 
+    case 'BASE_CUSTOM_FIELD_GROUP_CREATED':
+    case 'BASE_CUSTOM_FIELD_GROUP_UPDATED': {
+      const baseGroup = p.baseGroup as BaseCustomFieldGroupEntity | undefined;
+      if (baseGroup) {
+        next = {
+          ...next,
+          baseCustomFieldGroups: sortByPosition(
+            upsertById(next.baseCustomFieldGroups ?? [], baseGroup),
+          ),
+        };
+      }
+      return next;
+    }
+
+    case 'BASE_CUSTOM_FIELD_GROUP_DELETED': {
+      const baseGroupId = p.baseGroupId as string | undefined;
+      if (baseGroupId) {
+        next = {
+          ...next,
+          baseCustomFieldGroups: (next.baseCustomFieldGroups ?? []).filter(
+            (bg) => bg.id !== baseGroupId,
+          ),
+        };
+      }
+      return next;
+    }
+
+    case 'CUSTOM_FIELD_GROUP_CREATED': {
+      const group = p.customFieldGroup as CustomFieldGroupEntity | undefined;
+      const clonedFields = (p.customFields as CustomFieldEntity[] | undefined) ?? [];
+      if (group) {
+        let fields = next.customFields ?? [];
+        for (const cf of clonedFields) {
+          fields = upsertById(fields, cf);
+        }
+        next = {
+          ...next,
+          customFieldGroups: sortCustomFieldGroups(
+            upsertById(next.customFieldGroups ?? [], group),
+          ),
+          customFields: sortCustomFields(fields),
+        };
+      }
+      return next;
+    }
+
+    case 'CUSTOM_FIELD_GROUP_UPDATED':
+    case 'CUSTOM_FIELD_GROUP_MOVED': {
+      const group = p.customFieldGroup as CustomFieldGroupEntity | undefined;
+      if (group) {
+        next = {
+          ...next,
+          customFieldGroups: sortCustomFieldGroups(
+            upsertById(next.customFieldGroups ?? [], group),
+          ),
+        };
+      }
+      return next;
+    }
+
+    case 'CUSTOM_FIELD_GROUP_REBALANCED': {
+      const updates = (p.groups as PositionedUpdate[] | undefined) ?? [];
+      next = {
+        ...next,
+        customFieldGroups: sortCustomFieldGroups(
+          applyPositions(next.customFieldGroups ?? [], updates),
+        ),
+      };
+      return next;
+    }
+
+    case 'CUSTOM_FIELD_GROUP_DELETED': {
+      const groupId = p.groupId as string | undefined;
+      if (groupId) {
+        next = removeCustomFieldGroupAndFields(next, groupId);
+      }
+      return next;
+    }
+
+    case 'CUSTOM_FIELD_CREATED':
+    case 'CUSTOM_FIELD_UPDATED': {
+      const cf = p.customField as CustomFieldEntity | undefined;
+      if (cf) {
+        next = {
+          ...next,
+          customFields: sortCustomFields(upsertById(next.customFields ?? [], cf)),
+        };
+      }
+      return next;
+    }
+
+    case 'CUSTOM_FIELD_DELETED': {
+      const fieldId = p.fieldId as string | undefined;
+      if (fieldId) {
+        next = {
+          ...next,
+          customFields: (next.customFields ?? []).filter((f) => f.id !== fieldId),
+        };
+      }
+      return next;
+    }
+
     default:
       return next;
   }
@@ -466,6 +618,19 @@ export function entityKindForOpType(opType: MutableOpType): SyncEntityKind {
     case 'COMMENT_UPDATED':
     case 'COMMENT_DELETED':
       return 'comment';
+    case 'BASE_CUSTOM_FIELD_GROUP_CREATED':
+    case 'BASE_CUSTOM_FIELD_GROUP_UPDATED':
+    case 'BASE_CUSTOM_FIELD_GROUP_DELETED':
+      return 'baseCustomFieldGroup';
+    case 'CUSTOM_FIELD_GROUP_CREATED':
+    case 'CUSTOM_FIELD_GROUP_UPDATED':
+    case 'CUSTOM_FIELD_GROUP_MOVED':
+    case 'CUSTOM_FIELD_GROUP_DELETED':
+      return 'customFieldGroup';
+    case 'CUSTOM_FIELD_CREATED':
+    case 'CUSTOM_FIELD_UPDATED':
+    case 'CUSTOM_FIELD_DELETED':
+      return 'customField';
   }
 }
 
@@ -498,6 +663,20 @@ export function reconcileLostOp(
         return {
           ...snapshot,
           comments: snapshot.comments.filter((cm) => cm.id !== fallbackDeleteId),
+        };
+      case 'baseCustomFieldGroup':
+        return {
+          ...snapshot,
+          baseCustomFieldGroups: (snapshot.baseCustomFieldGroups ?? []).filter(
+            (bg) => bg.id !== fallbackDeleteId,
+          ),
+        };
+      case 'customFieldGroup':
+        return removeCustomFieldGroupAndFields(snapshot, fallbackDeleteId);
+      case 'customField':
+        return {
+          ...snapshot,
+          customFields: (snapshot.customFields ?? []).filter((f) => f.id !== fallbackDeleteId),
         };
       default:
         return snapshot;
@@ -554,6 +733,46 @@ export function reconcileLostOp(
         return { ...snapshot, comments: snapshot.comments.filter((c) => c.id !== cm.id) };
       }
       return { ...snapshot, comments: sortComments(upsertById(snapshot.comments, cm)) };
+    }
+    case 'baseCustomFieldGroup': {
+      const bg = currentEntity as BaseCustomFieldGroupEntity;
+      if (bg.deletedAt) {
+        return {
+          ...snapshot,
+          baseCustomFieldGroups: (snapshot.baseCustomFieldGroups ?? []).filter(
+            (b) => b.id !== bg.id,
+          ),
+        };
+      }
+      return {
+        ...snapshot,
+        baseCustomFieldGroups: sortByPosition(upsertById(snapshot.baseCustomFieldGroups ?? [], bg)),
+      };
+    }
+    case 'customFieldGroup': {
+      const grp = currentEntity as CustomFieldGroupEntity;
+      if (grp.deletedAt) {
+        return removeCustomFieldGroupAndFields(snapshot, grp.id);
+      }
+      return {
+        ...snapshot,
+        customFieldGroups: sortCustomFieldGroups(
+          upsertById(snapshot.customFieldGroups ?? [], grp),
+        ),
+      };
+    }
+    case 'customField': {
+      const cf = currentEntity as CustomFieldEntity;
+      if (cf.deletedAt) {
+        return {
+          ...snapshot,
+          customFields: (snapshot.customFields ?? []).filter((f) => f.id !== cf.id),
+        };
+      }
+      return {
+        ...snapshot,
+        customFields: sortCustomFields(upsertById(snapshot.customFields ?? [], cf)),
+      };
     }
   }
 }
@@ -1036,6 +1255,211 @@ function applyOptimisticOp(state: BoardSnapshot, op: OutboxOp): BoardSnapshot {
       return { ...state, comments: state.comments.filter((cm) => cm.id !== p.commentId) };
     }
 
+    case 'BASE_CUSTOM_FIELD_GROUP_CREATED': {
+      const p = op.payload as OpPayloadMap['BASE_CUSTOM_FIELD_GROUP_CREATED'];
+      const existing = state.baseCustomFieldGroups ?? [];
+      const fallbackPos =
+        existing.length > 0 ? existing[existing.length - 1].position + DEFAULT_GAP : DEFAULT_GAP;
+      const bg: BaseCustomFieldGroupEntity = {
+        id: p.baseGroupId,
+        boardId: op.boardId,
+        name: p.name,
+        fields: p.fields,
+        position: p.position ?? fallbackPos,
+        metaHlc: op.hlc,
+        metaActorId: actorId,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        deletedAt: null,
+      };
+      return {
+        ...state,
+        baseCustomFieldGroups: sortByPosition(upsertById(existing, bg)),
+      };
+    }
+
+    case 'BASE_CUSTOM_FIELD_GROUP_UPDATED': {
+      const p = op.payload as OpPayloadMap['BASE_CUSTOM_FIELD_GROUP_UPDATED'];
+      return {
+        ...state,
+        baseCustomFieldGroups: sortByPosition(
+          (state.baseCustomFieldGroups ?? []).map((bg) =>
+            bg.id === p.baseGroupId
+              ? {
+                  ...bg,
+                  name: p.name !== undefined ? p.name : bg.name,
+                  fields: p.fields !== undefined ? p.fields : bg.fields,
+                  position: p.position !== undefined ? p.position : bg.position,
+                  metaHlc: op.hlc,
+                  metaActorId: actorId,
+                  updatedAt: nowIso,
+                }
+              : bg,
+          ),
+        ),
+      };
+    }
+
+    case 'BASE_CUSTOM_FIELD_GROUP_DELETED': {
+      const p = op.payload as OpPayloadMap['BASE_CUSTOM_FIELD_GROUP_DELETED'];
+      return {
+        ...state,
+        baseCustomFieldGroups: (state.baseCustomFieldGroups ?? []).filter(
+          (bg) => bg.id !== p.baseGroupId,
+        ),
+      };
+    }
+
+    case 'CUSTOM_FIELD_GROUP_CREATED': {
+      const p = op.payload as OpPayloadMap['CUSTOM_FIELD_GROUP_CREATED'];
+      if (!state.cards.some((c) => c.id === p.cardId)) {
+        return state;
+      }
+      const grp: CustomFieldGroupEntity = {
+        id: p.groupId,
+        boardId: op.boardId,
+        cardId: p.cardId,
+        name: p.name,
+        position: p.position,
+        placementHlc: op.hlc,
+        placementActorId: actorId,
+        nameHlc: op.hlc,
+        nameActorId: actorId,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        deletedAt: null,
+      };
+      let nextFields = state.customFields ?? [];
+      for (const sf of p.fields ?? []) {
+        const cf: CustomFieldEntity = {
+          id: sf.fieldId,
+          boardId: op.boardId,
+          groupId: p.groupId,
+          name: sf.name,
+          value: '',
+          showOnFrontOfCard: sf.showOnFrontOfCard,
+          position: sf.position,
+          nameHlc: op.hlc,
+          nameActorId: actorId,
+          valueHlc: op.hlc,
+          valueActorId: actorId,
+          showOnFrontHlc: op.hlc,
+          showOnFrontActorId: actorId,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          deletedAt: null,
+        };
+        nextFields = upsertById(nextFields, cf);
+      }
+      return {
+        ...state,
+        customFieldGroups: sortCustomFieldGroups(
+          upsertById(state.customFieldGroups ?? [], grp),
+        ),
+        customFields: sortCustomFields(nextFields),
+      };
+    }
+
+    case 'CUSTOM_FIELD_GROUP_UPDATED': {
+      const p = op.payload as OpPayloadMap['CUSTOM_FIELD_GROUP_UPDATED'];
+      return {
+        ...state,
+        customFieldGroups: (state.customFieldGroups ?? []).map((g) =>
+          g.id === p.groupId
+            ? { ...g, name: p.name, nameHlc: op.hlc, nameActorId: actorId, updatedAt: nowIso }
+            : g,
+        ),
+      };
+    }
+
+    case 'CUSTOM_FIELD_GROUP_MOVED': {
+      const p = op.payload as OpPayloadMap['CUSTOM_FIELD_GROUP_MOVED'];
+      return {
+        ...state,
+        customFieldGroups: sortCustomFieldGroups(
+          (state.customFieldGroups ?? []).map((g) =>
+            g.id === p.groupId
+              ? {
+                  ...g,
+                  position: p.position,
+                  placementHlc: op.hlc,
+                  placementActorId: actorId,
+                  updatedAt: nowIso,
+                }
+              : g,
+          ),
+        ),
+      };
+    }
+
+    case 'CUSTOM_FIELD_GROUP_DELETED': {
+      const p = op.payload as OpPayloadMap['CUSTOM_FIELD_GROUP_DELETED'];
+      return removeCustomFieldGroupAndFields(state, p.groupId);
+    }
+
+    case 'CUSTOM_FIELD_CREATED': {
+      const p = op.payload as OpPayloadMap['CUSTOM_FIELD_CREATED'];
+      if (!(state.customFieldGroups ?? []).some((g) => g.id === p.groupId)) {
+        return state;
+      }
+      const cf: CustomFieldEntity = {
+        id: p.fieldId,
+        boardId: op.boardId,
+        groupId: p.groupId,
+        name: p.name,
+        value: p.value ?? '',
+        showOnFrontOfCard: p.showOnFrontOfCard ?? false,
+        position: p.position,
+        nameHlc: op.hlc,
+        nameActorId: actorId,
+        valueHlc: op.hlc,
+        valueActorId: actorId,
+        showOnFrontHlc: op.hlc,
+        showOnFrontActorId: actorId,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        deletedAt: null,
+      };
+      return {
+        ...state,
+        customFields: sortCustomFields(upsertById(state.customFields ?? [], cf)),
+      };
+    }
+
+    case 'CUSTOM_FIELD_UPDATED': {
+      const p = op.payload as OpPayloadMap['CUSTOM_FIELD_UPDATED'];
+      return {
+        ...state,
+        customFields: (state.customFields ?? []).map((f) =>
+          f.id === p.fieldId
+            ? {
+                ...f,
+                name: p.name !== undefined ? p.name : f.name,
+                nameHlc: p.name !== undefined ? op.hlc : f.nameHlc,
+                nameActorId: p.name !== undefined ? actorId : f.nameActorId,
+                value: p.value !== undefined ? p.value : f.value,
+                valueHlc: p.value !== undefined ? op.hlc : f.valueHlc,
+                valueActorId: p.value !== undefined ? actorId : f.valueActorId,
+                showOnFrontOfCard:
+                  p.showOnFrontOfCard !== undefined ? p.showOnFrontOfCard : f.showOnFrontOfCard,
+                showOnFrontHlc: p.showOnFrontOfCard !== undefined ? op.hlc : f.showOnFrontHlc,
+                showOnFrontActorId:
+                  p.showOnFrontOfCard !== undefined ? actorId : f.showOnFrontActorId,
+                updatedAt: nowIso,
+              }
+            : f,
+        ),
+      };
+    }
+
+    case 'CUSTOM_FIELD_DELETED': {
+      const p = op.payload as OpPayloadMap['CUSTOM_FIELD_DELETED'];
+      return {
+        ...state,
+        customFields: (state.customFields ?? []).filter((f) => f.id !== p.fieldId),
+      };
+    }
+
     default:
       return state;
   }
@@ -1063,6 +1487,9 @@ export function deriveVisibleBoard(
     taskLists: sortTaskLists(snapshot.taskLists),
     tasks: sortTasks(snapshot.tasks),
     comments: sortComments(snapshot.comments),
+    baseCustomFieldGroups: sortByPosition(snapshot.baseCustomFieldGroups ?? []),
+    customFieldGroups: sortCustomFieldGroups(snapshot.customFieldGroups ?? []),
+    customFields: sortCustomFields(snapshot.customFields ?? []),
     members: [...snapshot.members],
   };
 

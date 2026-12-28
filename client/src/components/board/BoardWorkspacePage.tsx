@@ -17,6 +17,7 @@ import {
   CalendarRange,
   Eye,
   LayoutGrid,
+  LayoutList,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -41,6 +42,7 @@ import {
 } from '../../ui/router';
 import { Avatar, Modal } from '../ui/Primitives';
 import { ArchivedCardsDrawer } from './ArchivedCardsDrawer';
+import { BaseCustomFieldGroupsModal } from './BaseCustomFieldGroupsModal';
 import { BoardTimelineView } from './BoardTimelineView';
 import { CardDetailModal } from './CardDetailModal';
 import { KanbanCardOverlay, type CardDisplayMeta } from './KanbanCard';
@@ -101,10 +103,12 @@ export function BoardWorkspacePage({
   const [renameBoardOpen, setRenameBoardOpen] = useState(false);
   const [renameBoardDraft, setRenameBoardDraft] = useState('');
   const [archiveDrawerOpen, setArchiveDrawerOpen] = useState(false);
+  const [baseGroupsModalOpen, setBaseGroupsModalOpen] = useState(false);
   const boardMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setArchiveDrawerOpen(false);
+    setBaseGroupsModalOpen(false);
   }, [boardId]);
 
   // Inline Add List composer
@@ -261,6 +265,7 @@ export function BoardWorkspacePage({
         totalTasks: 0,
         completedTasks: 0,
         hasPendingSync: pendingCardIds.has(c.id),
+        frontCustomFields: [],
       });
     }
 
@@ -291,6 +296,34 @@ export function BoardWorkspacePage({
       }
     }
 
+    // Collect non-empty "Show on front of card" custom fields sorted by group position then field position
+    const orderedGroupsByCard = new Map<string, string[]>();
+    for (const grp of sortByPosition(visibleBoard.customFieldGroups ?? [])) {
+      const list = orderedGroupsByCard.get(grp.cardId);
+      if (list) list.push(grp.id);
+      else orderedGroupsByCard.set(grp.cardId, [grp.id]);
+    }
+    const fieldsByGroup = new Map<string, typeof visibleBoard.customFields>();
+    for (const cf of visibleBoard.customFields ?? []) {
+      const list = fieldsByGroup.get(cf.groupId);
+      if (list) list.push(cf);
+      else fieldsByGroup.set(cf.groupId, [cf]);
+    }
+    for (const [cid, groupIds] of orderedGroupsByCard.entries()) {
+      const entry = map.get(cid);
+      if (!entry) continue;
+      const frontFields: Array<{ id: string; name: string; value: string }> = [];
+      for (const gid of groupIds) {
+        const gFields = sortByPosition(fieldsByGroup.get(gid) ?? []);
+        for (const cf of gFields) {
+          if (cf.showOnFrontOfCard && cf.value.trim().length > 0) {
+            frontFields.push({ id: cf.id, name: cf.name, value: cf.value.trim() });
+          }
+        }
+      }
+      entry.frontCustomFields = frontFields;
+    }
+
     return map;
   }, [visibleBoard, pendingCardIds]);
 
@@ -316,7 +349,17 @@ export function BoardWorkspacePage({
         const matchesTitle = card.title.toLowerCase().includes(q);
         const matchesDesc = (card.description ?? '').toLowerCase().includes(q);
         const matchesLabel = meta?.labels.some((lb) => lb.name.toLowerCase().includes(q)) ?? false;
-        if (!matchesTitle && !matchesDesc && !matchesLabel) continue;
+        const cardGroupIds = new Set(
+          (visibleBoard.customFieldGroups ?? [])
+            .filter((g) => g.cardId === card.id)
+            .map((g) => g.id),
+        );
+        const matchesCustomField = (visibleBoard.customFields ?? []).some(
+          (cf) =>
+            cardGroupIds.has(cf.groupId) &&
+            (cf.value.toLowerCase().includes(q) || cf.name.toLowerCase().includes(q)),
+        );
+        if (!matchesTitle && !matchesDesc && !matchesLabel && !matchesCustomField) continue;
       }
       if (memberFilter !== 'all') {
         if (!meta?.assignees.some((m) => m.userId === memberFilter)) continue;
@@ -880,6 +923,19 @@ export function BoardWorkspacePage({
                   <Users className="h-3.5 w-3.5 text-text-secondary" /> Members &amp; Access
                 </button>
 
+                {canWrite && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBoardMenuOpen(false);
+                      setBaseGroupsModalOpen(true);
+                    }}
+                    className="w-full h-8 flex items-center gap-2 px-3.5 text-xs font-medium hover:bg-surface-hover cursor-pointer"
+                  >
+                    <LayoutList className="h-3.5 w-3.5 text-text-secondary" /> Base Custom Fields
+                  </button>
+                )}
+
                 {isBoardOwner && (
                   <>
                     <button
@@ -1296,6 +1352,18 @@ export function BoardWorkspacePage({
           isOnline={!isOffline}
           onClose={closeCard}
           onSelectCard={(nextId) => openCard(nextId)}
+          onOpenBaseGroupsModal={canWrite ? () => setBaseGroupsModalOpen(true) : undefined}
+          enqueueOp={boardSync.enqueueOp}
+        />
+      )}
+
+      {/* Base Custom Field Groups Template Modal */}
+      {visibleBoard && (
+        <BaseCustomFieldGroupsModal
+          open={baseGroupsModalOpen}
+          onClose={() => setBaseGroupsModalOpen(false)}
+          baseGroups={visibleBoard.baseCustomFieldGroups ?? []}
+          canWrite={canWrite}
           enqueueOp={boardSync.enqueueOp}
         />
       )}

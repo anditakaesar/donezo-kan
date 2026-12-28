@@ -92,9 +92,20 @@ const (
 	EventTaskMoved           BoardEventType = "TASK_MOVED"
 	EventTaskRebalanced      BoardEventType = "TASK_REBALANCED"
 	EventTaskDeleted         BoardEventType = "TASK_DELETED"
-	EventCommentCreated      BoardEventType = "COMMENT_CREATED"
-	EventCommentUpdated      BoardEventType = "COMMENT_UPDATED"
-	EventCommentDeleted      BoardEventType = "COMMENT_DELETED"
+	EventCommentCreated             BoardEventType = "COMMENT_CREATED"
+	EventCommentUpdated             BoardEventType = "COMMENT_UPDATED"
+	EventCommentDeleted             BoardEventType = "COMMENT_DELETED"
+	EventBaseCustomFieldGroupCreated BoardEventType = "BASE_CUSTOM_FIELD_GROUP_CREATED"
+	EventBaseCustomFieldGroupUpdated BoardEventType = "BASE_CUSTOM_FIELD_GROUP_UPDATED"
+	EventBaseCustomFieldGroupDeleted BoardEventType = "BASE_CUSTOM_FIELD_GROUP_DELETED"
+	EventCustomFieldGroupCreated    BoardEventType = "CUSTOM_FIELD_GROUP_CREATED"
+	EventCustomFieldGroupUpdated    BoardEventType = "CUSTOM_FIELD_GROUP_UPDATED"
+	EventCustomFieldGroupMoved      BoardEventType = "CUSTOM_FIELD_GROUP_MOVED"
+	EventCustomFieldGroupRebalanced BoardEventType = "CUSTOM_FIELD_GROUP_REBALANCED"
+	EventCustomFieldGroupDeleted    BoardEventType = "CUSTOM_FIELD_GROUP_DELETED"
+	EventCustomFieldCreated         BoardEventType = "CUSTOM_FIELD_CREATED"
+	EventCustomFieldUpdated         BoardEventType = "CUSTOM_FIELD_UPDATED"
+	EventCustomFieldDeleted         BoardEventType = "CUSTOM_FIELD_DELETED"
 )
 
 // User represents a core user identity (never serialize password_hash).
@@ -242,15 +253,73 @@ type ArchivedCardSummary struct {
 
 // ArchivedCardDetail is the full read-only preview payload for a single archived card.
 type ArchivedCardDetail struct {
-	Card          Card             `json:"card"`
-	PrevListTitle *string          `json:"prevListTitle,omitempty"`
-	PrevListAlive bool             `json:"prevListAlive"`
-	CardLabels    []CardLabel      `json:"cardLabels"`
-	CardAssignees []CardAssignee   `json:"cardAssignees"`
-	TaskLists     []TaskList       `json:"taskLists"`
-	Tasks         []Task           `json:"tasks"`
-	Comments      []Comment        `json:"comments"`
-	Attachments   []CardAttachment `json:"attachments"`
+	Card              Card               `json:"card"`
+	PrevListTitle     *string            `json:"prevListTitle,omitempty"`
+	PrevListAlive     bool               `json:"prevListAlive"`
+	CardLabels        []CardLabel        `json:"cardLabels"`
+	CardAssignees     []CardAssignee     `json:"cardAssignees"`
+	TaskLists         []TaskList         `json:"taskLists"`
+	Tasks             []Task             `json:"tasks"`
+	Comments          []Comment          `json:"comments"`
+	Attachments       []CardAttachment   `json:"attachments"`
+	CustomFieldGroups []CustomFieldGroup `json:"customFieldGroups"`
+	CustomFields      []CustomField      `json:"customFields"`
+}
+
+// BaseCustomFieldTemplate defines a single field template inside a board BaseCustomFieldGroup.
+type BaseCustomFieldTemplate struct {
+	Name              string `json:"name"`
+	ShowOnFrontOfCard bool   `json:"showOnFrontOfCard"`
+}
+
+// BaseCustomFieldGroup is a reusable board-scoped copy-on-attach template.
+type BaseCustomFieldGroup struct {
+	ID          uuid.UUID                 `json:"id"`
+	BoardID     uuid.UUID                 `json:"boardId"`
+	Name        string                    `json:"name"`
+	Fields      []BaseCustomFieldTemplate `json:"fields"`
+	Position    float64                   `json:"position"`
+	MetaHLC     string                    `json:"metaHlc"`
+	MetaActorID string                    `json:"metaActorId"`
+	CreatedAt   time.Time                 `json:"createdAt"`
+	UpdatedAt   time.Time                 `json:"updatedAt"`
+	DeletedAt   *time.Time                `json:"deletedAt,omitempty"`
+}
+
+// CustomFieldGroup is a card-scoped draggable container of custom fields.
+type CustomFieldGroup struct {
+	ID               uuid.UUID  `json:"id"`
+	BoardID          uuid.UUID  `json:"boardId"`
+	CardID           uuid.UUID  `json:"cardId"`
+	Name             string     `json:"name"`
+	Position         float64    `json:"position"`
+	PlacementHLC     string     `json:"placementHlc"`
+	PlacementActorID string     `json:"placementActorId"`
+	NameHLC          string     `json:"nameHlc"`
+	NameActorID      string     `json:"nameActorId"`
+	CreatedAt        time.Time  `json:"createdAt"`
+	UpdatedAt        time.Time  `json:"updatedAt"`
+	DeletedAt        *time.Time `json:"deletedAt,omitempty"`
+}
+
+// CustomField is a free-text custom field + value belonging to one CustomFieldGroup.
+type CustomField struct {
+	ID                 uuid.UUID  `json:"id"`
+	BoardID            uuid.UUID  `json:"boardId"`
+	GroupID            uuid.UUID  `json:"groupId"`
+	Name               string     `json:"name"`
+	Value              string     `json:"value"`
+	ShowOnFrontOfCard  bool       `json:"showOnFrontOfCard"`
+	Position           float64    `json:"position"`
+	NameHLC            string     `json:"nameHlc"`
+	NameActorID        string     `json:"nameActorId"`
+	ValueHLC           string     `json:"valueHlc"`
+	ValueActorID       string     `json:"valueActorId"`
+	ShowOnFrontHLC     string     `json:"showOnFrontHlc"`
+	ShowOnFrontActorID string     `json:"showOnFrontActorId"`
+	CreatedAt          time.Time  `json:"createdAt"`
+	UpdatedAt          time.Time  `json:"updatedAt"`
+	DeletedAt          *time.Time `json:"deletedAt,omitempty"`
 }
 
 // CardAttachment represents metadata for an online-only file attached to a card.

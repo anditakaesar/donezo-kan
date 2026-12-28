@@ -28,6 +28,9 @@ function baseSnapshot(): BoardSnapshot {
     taskLists: [],
     tasks: [],
     comments: [],
+    baseCustomFieldGroups: [],
+    customFieldGroups: [],
+    customFields: [],
     members: [
       {
         userId: USER_ID,
@@ -733,5 +736,160 @@ describe('reducer', () => {
     );
     expect(reconciled.cards).toHaveLength(0);
     expect(reconciled.comments).toHaveLength(0);
+  });
+
+  it('handles Base Groups, atomic copy-on-attach Custom Field Groups, inline edits, group rebalance, and archive restore', () => {
+    let snap = baseSnapshot();
+    snap = applyServerEvent(
+      snap,
+      ev(1, 'LIST_CREATED', {
+        list: {
+          id: 'list-1',
+          boardId: BOARD_ID,
+          title: 'Active',
+          position: 65536,
+          placementHlc: HLC1,
+          placementActorId: ACTOR_ID,
+          titleHlc: HLC1,
+          titleActorId: ACTOR_ID,
+          colorHlc: HLC1,
+          colorActorId: ACTOR_ID,
+          createdAt: ISO,
+          updatedAt: ISO,
+        },
+      }),
+    );
+    const card = {
+      id: 'card-cf',
+      boardId: BOARD_ID,
+      listId: 'list-1',
+      title: 'Role Card',
+      isDueCompleted: false,
+      position: 65536,
+      placementHlc: HLC1,
+      placementActorId: ACTOR_ID,
+      titleHlc: HLC1,
+      titleActorId: ACTOR_ID,
+      descriptionHlc: HLC1,
+      descriptionActorId: ACTOR_ID,
+      startDateHlc: HLC1,
+      startDateActorId: ACTOR_ID,
+      dueDateHlc: HLC1,
+      dueDateActorId: ACTOR_ID,
+      archivedHlc: HLC1,
+      archivedActorId: ACTOR_ID,
+      createdAt: ISO,
+      updatedAt: ISO,
+    };
+    snap = applyServerEvent(snap, ev(2, 'CARD_CREATED', { card }));
+
+    // Optimistic copy-on-attach + inline edit + group move
+    const visible = deriveVisibleBoard(snap, [
+      {
+        seq: 1,
+        opId: 'op-bg',
+        boardId: BOARD_ID,
+        clientId: CLIENT_ID,
+        actorUserId: USER_ID,
+        type: 'BASE_CUSTOM_FIELD_GROUP_CREATED',
+        hlc: '1798372800010:00000',
+        payload: {
+          baseGroupId: 'bg-1',
+          name: 'Fields',
+          fields: [{ name: 'Role', showOnFrontOfCard: true }],
+        },
+        createdAtMs: 1798372800010,
+        attempts: 0,
+      },
+      {
+        seq: 2,
+        opId: 'op-grp',
+        boardId: BOARD_ID,
+        clientId: CLIENT_ID,
+        actorUserId: USER_ID,
+        type: 'CUSTOM_FIELD_GROUP_CREATED',
+        hlc: '1798372800011:00000',
+        payload: {
+          groupId: 'grp-1',
+          cardId: 'card-cf',
+          name: 'Fields',
+          position: 65536,
+          fields: [
+            { fieldId: 'cf-1', name: 'Role', showOnFrontOfCard: true, position: 65536 },
+          ],
+        },
+        createdAtMs: 1798372800011,
+        attempts: 0,
+      },
+      {
+        seq: 3,
+        opId: 'op-val',
+        boardId: BOARD_ID,
+        clientId: CLIENT_ID,
+        actorUserId: USER_ID,
+        type: 'CUSTOM_FIELD_UPDATED',
+        hlc: '1798372800012:00000',
+        payload: { fieldId: 'cf-1', value: 'Software Engineer' },
+        createdAtMs: 1798372800012,
+        attempts: 0,
+      },
+    ]);
+
+    expect(visible.baseCustomFieldGroups).toHaveLength(1);
+    expect(visible.customFieldGroups).toHaveLength(1);
+    expect(visible.customFields).toHaveLength(1);
+    expect(visible.customFields[0].value).toBe('Software Engineer');
+    expect(visible.customFields[0].showOnFrontOfCard).toBe(true);
+
+    // Server events: create group + cloned field, rebalance, archive, and unarchive restore
+    const serverGroup = visible.customFieldGroups[0];
+    const serverField = visible.customFields[0];
+    snap = applyServerEvent(
+      snap,
+      ev(3, 'CUSTOM_FIELD_GROUP_CREATED', {
+        customFieldGroup: serverGroup,
+        customFields: [serverField],
+      }),
+    );
+    snap = applyServerEvent(
+      snap,
+      ev(4, 'CUSTOM_FIELD_GROUP_REBALANCED', {
+        cardId: 'card-cf',
+        groups: [{ id: 'grp-1', position: 131072 }],
+      }),
+    );
+    expect(snap.customFieldGroups[0].position).toBe(131072);
+
+    const archived = applyServerEvent(
+      snap,
+      ev(5, 'CARD_ARCHIVED', { cardId: 'card-cf', prevListId: 'list-1', archivedAt: ISO }),
+    );
+    expect(archived.customFieldGroups).toHaveLength(0);
+    expect(archived.customFields).toHaveLength(0);
+
+    const restored = applyServerEvent(
+      archived,
+      ev(6, 'CARD_UNARCHIVED', {
+        card,
+        cardLabels: [],
+        cardAssignees: [],
+        taskLists: [],
+        tasks: [],
+        comments: [],
+        customFieldGroups: [snap.customFieldGroups[0]],
+        customFields: [snap.customFields[0]],
+      }),
+    );
+    expect(restored.customFieldGroups).toHaveLength(1);
+    expect(restored.customFields).toHaveLength(1);
+    expect(restored.customFields[0].value).toBe('Software Engineer');
+
+    // Deleting group removes its fields too
+    const afterDelete = applyServerEvent(
+      restored,
+      ev(7, 'CUSTOM_FIELD_GROUP_DELETED', { groupId: 'grp-1', cardId: 'card-cf', deletedAt: ISO }),
+    );
+    expect(afterDelete.customFieldGroups).toHaveLength(0);
+    expect(afterDelete.customFields).toHaveLength(0);
   });
 });

@@ -31,22 +31,26 @@ type ArchivedCardsPage struct {
 }
 
 type cardChildren struct {
-	CardLabels    []model.CardLabel
-	CardAssignees []model.CardAssignee
-	TaskLists     []model.TaskList
-	Tasks         []model.Task
-	Comments      []model.Comment
+	CardLabels        []model.CardLabel
+	CardAssignees     []model.CardAssignee
+	TaskLists         []model.TaskList
+	Tasks             []model.Task
+	Comments          []model.Comment
+	CustomFieldGroups []model.CustomFieldGroup
+	CustomFields      []model.CustomField
 }
 
 // loadCardChildrenTx loads all active child rows belonging to cardID (for restore events
 // and read-only archived card previews).
 func loadCardChildrenTx(ctx context.Context, tx pgx.Tx, boardID, cardID uuid.UUID) (cardChildren, error) {
 	out := cardChildren{
-		CardLabels:    make([]model.CardLabel, 0),
-		CardAssignees: make([]model.CardAssignee, 0),
-		TaskLists:     make([]model.TaskList, 0),
-		Tasks:         make([]model.Task, 0),
-		Comments:      make([]model.Comment, 0),
+		CardLabels:        make([]model.CardLabel, 0),
+		CardAssignees:     make([]model.CardAssignee, 0),
+		TaskLists:         make([]model.TaskList, 0),
+		Tasks:             make([]model.Task, 0),
+		Comments:          make([]model.Comment, 0),
+		CustomFieldGroups: make([]model.CustomFieldGroup, 0),
+		CustomFields:      make([]model.CustomField, 0),
 	}
 
 	// Card labels (filter out soft-deleted labels)
@@ -201,6 +205,78 @@ func loadCardChildrenTx(ctx context.Context, tx pgx.Tx, boardID, cardID uuid.UUI
 			}
 			cm.BodyHLC, _ = hlc.FormatPacked(bHLC)
 			out.Comments = append(out.Comments, cm)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return cardChildren{}, err
+		}
+	}
+
+	// Custom Field Groups
+	{
+		rows, err := tx.Query(ctx, `
+			SELECT g.id, g.board_id, g.card_id, g.name, g.position,
+			       g.placement_hlc, g.placement_actor_id, g.name_hlc, g.name_actor_id,
+			       g.created_at, g.updated_at, g.deleted_at
+			FROM custom_field_groups g
+			WHERE g.board_id = $1 AND g.card_id = $2 AND g.deleted_at IS NULL
+			ORDER BY g.position ASC, g.id ASC
+		`, boardID, cardID)
+		if err != nil {
+			return cardChildren{}, fmt.Errorf("query card children custom_field_groups: %w", err)
+		}
+		for rows.Next() {
+			var g model.CustomFieldGroup
+			var pHLC, nHLC int64
+			if err := rows.Scan(
+				&g.ID, &g.BoardID, &g.CardID, &g.Name, &g.Position,
+				&pHLC, &g.PlacementActorID, &nHLC, &g.NameActorID,
+				&g.CreatedAt, &g.UpdatedAt, &g.DeletedAt,
+			); err != nil {
+				rows.Close()
+				return cardChildren{}, fmt.Errorf("scan card child custom_field_group: %w", err)
+			}
+			g.PlacementHLC, _ = hlc.FormatPacked(pHLC)
+			g.NameHLC, _ = hlc.FormatPacked(nHLC)
+			out.CustomFieldGroups = append(out.CustomFieldGroups, g)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return cardChildren{}, err
+		}
+	}
+
+	// Custom Fields belonging to active custom_field_groups of this card
+	{
+		rows, err := tx.Query(ctx, `
+			SELECT f.id, f.board_id, f.group_id, f.name, f.value, f.show_on_front, f.position,
+			       f.name_hlc, f.name_actor_id,
+			       f.value_hlc, f.value_actor_id,
+			       f.show_on_front_hlc, f.show_on_front_actor_id,
+			       f.created_at, f.updated_at, f.deleted_at
+			FROM custom_fields f
+			JOIN custom_field_groups g ON g.id = f.group_id AND g.board_id = f.board_id AND g.deleted_at IS NULL
+			WHERE f.board_id = $1 AND g.card_id = $2 AND f.deleted_at IS NULL
+			ORDER BY f.group_id ASC, f.position ASC, f.id ASC
+		`, boardID, cardID)
+		if err != nil {
+			return cardChildren{}, fmt.Errorf("query card children custom_fields: %w", err)
+		}
+		for rows.Next() {
+			var cf model.CustomField
+			var nHLC, vHLC, sHLC int64
+			if err := rows.Scan(
+				&cf.ID, &cf.BoardID, &cf.GroupID, &cf.Name, &cf.Value, &cf.ShowOnFrontOfCard, &cf.Position,
+				&nHLC, &cf.NameActorID, &vHLC, &cf.ValueActorID, &sHLC, &cf.ShowOnFrontActorID,
+				&cf.CreatedAt, &cf.UpdatedAt, &cf.DeletedAt,
+			); err != nil {
+				rows.Close()
+				return cardChildren{}, fmt.Errorf("scan card child custom_field: %w", err)
+			}
+			cf.NameHLC, _ = hlc.FormatPacked(nHLC)
+			cf.ValueHLC, _ = hlc.FormatPacked(vHLC)
+			cf.ShowOnFrontHLC, _ = hlc.FormatPacked(sHLC)
+			out.CustomFields = append(out.CustomFields, cf)
 		}
 		rows.Close()
 		if err := rows.Err(); err != nil {
@@ -481,6 +557,8 @@ func (s *Service) GetArchivedCardDetail(ctx context.Context, boardID, cardID, ca
 		detail.TaskLists = children.TaskLists
 		detail.Tasks = children.Tasks
 		detail.Comments = children.Comments
+		detail.CustomFieldGroups = children.CustomFieldGroups
+		detail.CustomFields = children.CustomFields
 
 		detail.Attachments = make([]model.CardAttachment, 0)
 		attRows, err := tx.Query(ctx, `

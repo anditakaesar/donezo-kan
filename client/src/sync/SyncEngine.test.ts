@@ -41,6 +41,9 @@ function makeSnapshot(lastSeq: number, minSeq = 0): BoardSnapshot {
     taskLists: [],
     tasks: [],
     comments: [],
+    baseCustomFieldGroups: [],
+    customFieldGroups: [],
+    customFields: [],
     members: [],
   };
 }

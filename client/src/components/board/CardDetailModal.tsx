@@ -24,6 +24,7 @@ import {
   CheckSquare,
   GripVertical,
   History,
+  LayoutList,
   Link2,
   MessageSquare,
   Paperclip,
@@ -54,7 +55,7 @@ import type {
   TaskListEntity,
 } from '../../types/board';
 import type { MutableOpType, OpPayloadMap } from '../../types/sync';
-import { computeInsertPosition, positionAtBottom, sortByPosition } from '../../sync/position';
+import { DEFAULT_GAP, computeInsertPosition, positionAtBottom, sortByPosition } from '../../sync/position';
 import { formatCardActivity, type ActivityIconKind } from '../../ui/activityFormat';
 import { SafeMarkdown } from '../../ui/markdown';
 import {
@@ -66,10 +67,11 @@ import {
 } from '../../ui/presets';
 import { Avatar } from '../ui/Primitives';
 import { CardAttachmentsSection } from './CardAttachmentsSection';
+import { CardCustomFieldsSection } from './CardCustomFieldsSection';
 
 type EnqueueFn = <T extends MutableOpType>(type: T, payload: OpPayloadMap[T]) => Promise<unknown>;
 
-type ActivePopover = 'none' | 'labels' | 'members' | 'dueDate' | 'taskList';
+type ActivePopover = 'none' | 'labels' | 'members' | 'dueDate' | 'taskList' | 'customField';
 type BottomTab = 'comments' | 'actions';
 
 const ACTIVITY_CATEGORIES: Array<{ value: CardActivityCategory; label: string }> = [
@@ -623,6 +625,7 @@ export function CardDetailModal({
   isOnline,
   onClose,
   onSelectCard,
+  onOpenBaseGroupsModal,
   enqueueOp,
 }: {
   board: BoardSnapshot;
@@ -631,6 +634,7 @@ export function CardDetailModal({
   isOnline: boolean;
   onClose: () => void;
   onSelectCard: (nextCardId: string) => void;
+  onOpenBaseGroupsModal?: () => void;
   enqueueOp: EnqueueFn;
 }) {
   const card = board.cards.find((c) => c.id === cardId);
@@ -651,6 +655,10 @@ export function CardDetailModal({
 
   // Right sidebar popovers
   const [popover, setPopover] = useState<ActivePopover>('none');
+
+  // Add Custom Field Group popover state
+  const [selectedBaseGroupId, setSelectedBaseGroupId] = useState<string>('');
+  const [newCustomGroupTitle, setNewCustomGroupTitle] = useState('');
 
   // Labels popover state
   const [labelSearch, setLabelSearch] = useState('');
@@ -1548,6 +1556,14 @@ export function CardDetailModal({
                 triggerUploadRef={triggerAttachmentUploadRef}
               />
 
+              {/* Custom Field Groups Section (Offline-First) */}
+              <CardCustomFieldsSection
+                groups={(board.customFieldGroups ?? []).filter((g) => g.cardId === card.id)}
+                fields={board.customFields ?? []}
+                canWrite={canWrite}
+                enqueueOp={enqueueOp}
+              />
+
               {/* Comments Section */}
               {/* COMMENTS & ACTIONS TABS */}
               <section className="space-y-3 pt-2 border-t border-border-light">
@@ -1927,6 +1943,18 @@ export function CardDetailModal({
 
                     <button
                       type="button"
+                      onClick={() => {
+                        setSelectedBaseGroupId('');
+                        setNewCustomGroupTitle('');
+                        setPopover((p) => (p === 'customField' ? 'none' : 'customField'));
+                      }}
+                      className="w-full h-9 flex items-center gap-2 border border-border-light bg-surface-subtle hover:bg-surface-hover px-3 text-xs font-medium text-text-primary cursor-pointer shadow-block-xs"
+                    >
+                      <LayoutList className="h-3.5 w-3.5 text-text-secondary shrink-0" /> Custom Field
+                    </button>
+
+                    <button
+                      type="button"
                       disabled={!isOnline}
                       onClick={() => triggerAttachmentUploadRef.current?.()}
                       title={
@@ -2264,6 +2292,136 @@ export function CardDetailModal({
                         </button>
                       </form>
                     )}
+
+                    {popover === 'customField' && (() => {
+                      const baseGroups = sortByPosition(board.baseCustomFieldGroups ?? []);
+                      const chosenBase = baseGroups.find((bg) => bg.id === selectedBaseGroupId);
+                      const cardGroups = sortByPosition(
+                        (board.customFieldGroups ?? []).filter((g) => g.cardId === card.id),
+                      );
+                      return (
+                        <form
+                          onSubmit={async (e) => {
+                            e.preventDefault();
+                            const trimmed = newCustomGroupTitle.trim();
+                            if (!trimmed) return;
+                            const clonedFields = chosenBase
+                              ? chosenBase.fields.map((f, idx) => ({
+                                  fieldId: crypto.randomUUID(),
+                                  name: f.name,
+                                  showOnFrontOfCard: f.showOnFrontOfCard,
+                                  position: DEFAULT_GAP * (idx + 1),
+                                }))
+                              : undefined;
+                            await enqueueOp('CUSTOM_FIELD_GROUP_CREATED', {
+                              groupId: crypto.randomUUID(),
+                              cardId: card.id,
+                              name: trimmed,
+                              position: positionAtBottom(cardGroups[cardGroups.length - 1]?.position),
+                              ...(clonedFields && clonedFields.length > 0 ? { fields: clonedFields } : {}),
+                            });
+                            setSelectedBaseGroupId('');
+                            setNewCustomGroupTitle('');
+                            setPopover('none');
+                          }}
+                          className="mt-2 bg-white shadow-block-lg border border-border-light p-3 space-y-2.5 z-20"
+                        >
+                          <div className="flex items-center justify-between">
+                            <p className="text-xs font-semibold text-text-primary">
+                              Add Custom Field Group
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => setPopover('none')}
+                              className="h-7 w-7 inline-flex items-center justify-center text-text-muted hover:text-text-primary cursor-pointer"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between">
+                              <label className="text-[11px] font-medium text-text-secondary">
+                                Base group
+                              </label>
+                              {onOpenBaseGroupsModal && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setPopover('none');
+                                    onOpenBaseGroupsModal();
+                                  }}
+                                  className="text-[10px] font-medium text-brand-primary hover:underline cursor-pointer"
+                                >
+                                  Manage templates
+                                </button>
+                              )}
+                            </div>
+                            <select
+                              value={selectedBaseGroupId}
+                              onChange={(e) => {
+                                const nextId = e.target.value;
+                                setSelectedBaseGroupId(nextId);
+                                const found = baseGroups.find((bg) => bg.id === nextId);
+                                if (found) {
+                                  setNewCustomGroupTitle(found.name);
+                                }
+                              }}
+                              className="w-full h-8 border border-border-light bg-white px-2 text-xs text-text-primary focus:border-brand-action focus:outline-none"
+                            >
+                              <option value="">Without base group</option>
+                              {baseGroups.map((bg) => (
+                                <option key={bg.id} value={bg.id}>
+                                  {bg.name} ({bg.fields.length})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          {chosenBase && chosenBase.fields.length > 0 && (
+                            <div className="space-y-1">
+                              <p className="text-[10px] font-medium uppercase tracking-wider text-text-muted">
+                                Fields to copy
+                              </p>
+                              <div className="flex flex-wrap gap-1">
+                                {chosenBase.fields.map((f, idx) => (
+                                  <span
+                                    key={idx}
+                                    className="border border-border-light bg-surface-subtle px-1.5 py-0.5 text-[10px] text-text-secondary"
+                                  >
+                                    {f.name}
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          <div className="space-y-1">
+                            <label className="block text-[11px] font-medium text-text-secondary">
+                              Title
+                            </label>
+                            <input
+                              type="text"
+                              value={newCustomGroupTitle}
+                              onChange={(e) => setNewCustomGroupTitle(e.target.value)}
+                              placeholder="My Custom Group"
+                              maxLength={120}
+                              required
+                              autoFocus
+                              className="w-full h-8 border border-brand-action px-2.5 text-xs focus:outline-none"
+                            />
+                          </div>
+
+                          <button
+                            type="submit"
+                            disabled={!newCustomGroupTitle.trim()}
+                            className="w-full h-8 inline-flex items-center justify-center bg-brand-primary border border-brand-primary-hover text-xs font-medium text-white hover:bg-brand-primary-hover disabled:opacity-50 cursor-pointer shadow-block-xs"
+                          >
+                            Add custom field group
+                          </button>
+                        </form>
+                      );
+                    })()}
                   </div>
 
                   {/* ACTIONS */}

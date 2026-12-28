@@ -32,6 +32,22 @@ function txDone(tx: IDBTransaction): Promise<void> {
   });
 }
 
+function normalizeSnapshot(snapshot: BoardSnapshot): BoardSnapshot {
+  if (
+    Array.isArray(snapshot.baseCustomFieldGroups) &&
+    Array.isArray(snapshot.customFieldGroups) &&
+    Array.isArray(snapshot.customFields)
+  ) {
+    return snapshot;
+  }
+  return {
+    ...snapshot,
+    baseCustomFieldGroups: snapshot.baseCustomFieldGroups ?? [],
+    customFieldGroups: snapshot.customFieldGroups ?? [],
+    customFields: snapshot.customFields ?? [],
+  };
+}
+
 function generateUUID(): string {
   if (typeof globalThis.crypto?.randomUUID === 'function') {
     return globalThis.crypto.randomUUID();
@@ -155,15 +171,16 @@ export class SyncIDB {
   async getBoardSnapshot(boardId: string): Promise<BoardSnapshot | undefined> {
     const db = await this.open();
     const tx = db.transaction(STORE_BOARD_SNAPSHOTS, 'readonly');
-    return (await requestToPromise(tx.objectStore(STORE_BOARD_SNAPSHOTS).get(boardId))) as
+    const raw = (await requestToPromise(tx.objectStore(STORE_BOARD_SNAPSHOTS).get(boardId))) as
       | BoardSnapshot
       | undefined;
+    return raw ? normalizeSnapshot(raw) : undefined;
   }
 
   async putBoardSnapshot(snapshot: BoardSnapshot): Promise<void> {
     const db = await this.open();
     const tx = db.transaction(STORE_BOARD_SNAPSHOTS, 'readwrite');
-    tx.objectStore(STORE_BOARD_SNAPSHOTS).put(snapshot);
+    tx.objectStore(STORE_BOARD_SNAPSHOTS).put(normalizeSnapshot(snapshot));
     await txDone(tx);
   }
 
@@ -183,7 +200,7 @@ export class SyncIDB {
       await txDone(tx);
       return false;
     }
-    store.put(snapshot);
+    store.put(normalizeSnapshot(snapshot));
     await txDone(tx);
     return true;
   }
@@ -191,7 +208,8 @@ export class SyncIDB {
   async listBoardSnapshots(): Promise<BoardSnapshot[]> {
     const db = await this.open();
     const tx = db.transaction(STORE_BOARD_SNAPSHOTS, 'readonly');
-    return (await requestToPromise(tx.objectStore(STORE_BOARD_SNAPSHOTS).getAll())) as BoardSnapshot[];
+    const all = (await requestToPromise(tx.objectStore(STORE_BOARD_SNAPSHOTS).getAll())) as BoardSnapshot[];
+    return all.map(normalizeSnapshot);
   }
 
   // --- Outbox ---

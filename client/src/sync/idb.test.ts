@@ -21,6 +21,9 @@ function makeSnapshot(boardId: string, lastSeq: number, name = 'Board'): BoardSn
     taskLists: [],
     tasks: [],
     comments: [],
+    baseCustomFieldGroups: [],
+    customFieldGroups: [],
+    customFields: [],
     members: [],
   };
 }

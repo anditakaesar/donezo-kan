@@ -86,6 +86,58 @@ export interface CardAttachmentsResponse {
   allowedExtensions: string[];
 }
 
+export interface BaseCustomFieldTemplate {
+  name: string;
+  showOnFrontOfCard: boolean;
+}
+
+export interface BaseCustomFieldGroupEntity {
+  id: string;
+  boardId: string;
+  name: string;
+  fields: BaseCustomFieldTemplate[];
+  position: number;
+  metaHlc: string;
+  metaActorId: string;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt?: string | null;
+}
+
+export interface CustomFieldGroupEntity {
+  id: string;
+  boardId: string;
+  cardId: string;
+  name: string;
+  position: number;
+  placementHlc: string;
+  placementActorId: string;
+  nameHlc: string;
+  nameActorId: string;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt?: string | null;
+}
+
+export interface CustomFieldEntity {
+  id: string;
+  boardId: string;
+  groupId: string;
+  name: string;
+  value: string;
+  showOnFrontOfCard: boolean;
+  position: number;
+  nameHlc: string;
+  nameActorId: string;
+  valueHlc: string;
+  valueActorId: string;
+  showOnFrontHlc: string;
+  showOnFrontActorId: string;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt?: string | null;
+}
+
 export interface ArchivedCardDetail {
   card: CardEntity;
   prevListTitle?: string | null;
@@ -96,6 +148,8 @@ export interface ArchivedCardDetail {
   tasks: TaskEntity[];
   comments: CommentEntity[];
   attachments: CardAttachmentEntity[];
+  customFieldGroups: CustomFieldGroupEntity[];
+  customFields: CustomFieldEntity[];
 }
 
 export interface LabelEntity {
@@ -251,5 +305,8 @@ export interface BoardSnapshot {
   taskLists: TaskListEntity[];
   tasks: TaskEntity[];
   comments: CommentEntity[];
+  baseCustomFieldGroups: BaseCustomFieldGroupEntity[];
+  customFieldGroups: CustomFieldGroupEntity[];
+  customFields: CustomFieldEntity[];
   members: MemberProfile[];
 }

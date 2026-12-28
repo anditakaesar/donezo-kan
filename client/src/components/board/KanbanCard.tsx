@@ -12,6 +12,7 @@ export interface CardDisplayMeta {
   totalTasks: number;
   completedTasks: number;
   hasPendingSync: boolean;
+  frontCustomFields?: Array<{ id: string; name: string; value: string }>;
 }
 
 export function CardBody({
@@ -65,6 +66,22 @@ export function CardBody({
       <p className="text-[13.5px] font-semibold leading-snug text-text-primary break-words">
         {card.title}
       </p>
+
+      {/* Front-of-card Custom Fields */}
+      {meta.frontCustomFields && meta.frontCustomFields.length > 0 && (
+        <div className="flex flex-wrap gap-1">
+          {meta.frontCustomFields.map((cf) => (
+            <span
+              key={cf.id}
+              title={`${cf.name}: ${cf.value}`}
+              className="inline-flex items-center gap-1 max-w-full border border-border-light bg-surface-subtle px-1.5 py-0.5 text-[11px] leading-tight"
+            >
+              <span className="text-text-muted shrink-0">{cf.name}:</span>
+              <span className="font-medium text-text-primary truncate">{cf.value}</span>
+            </span>
+          ))}
+        </div>
+      )}
 
       {/* Checklist Progress Bar */}
       {meta.totalTasks > 0 && (

@@ -26,6 +26,7 @@ const EMPTY_META: CardDisplayMeta = {
   totalTasks: 0,
   completedTasks: 0,
   hasPendingSync: false,
+  frontCustomFields: [],
 };
 
 export function KanbanColumn({

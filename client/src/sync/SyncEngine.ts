@@ -55,7 +55,17 @@ const MAX_LIVE_NOTIFICATIONS = 50;
 
 function extractTargetEntityId(op: OutboxOp): string | undefined {
   const p = op.payload as Record<string, unknown>;
-  for (const key of ['listId', 'cardId', 'labelId', 'taskListId', 'taskId', 'commentId']) {
+  for (const key of [
+    'fieldId',
+    'groupId',
+    'baseGroupId',
+    'commentId',
+    'taskId',
+    'taskListId',
+    'labelId',
+    'cardId',
+    'listId',
+  ]) {
     if (typeof p[key] === 'string') {
       return p[key] as string;
     }

@@ -333,7 +333,10 @@ func authorizeOpType(access model.BoardAccess, opType model.BoardEventType) erro
 		model.EventCardLabelAttached, model.EventCardLabelDetached,
 		model.EventCardAssigneeAdded, model.EventCardAssigneeRemoved,
 		model.EventTaskListCreated, model.EventTaskListUpdated, model.EventTaskListMoved, model.EventTaskListDeleted,
-		model.EventTaskCreated, model.EventTaskUpdated, model.EventTaskMoved, model.EventTaskDeleted:
+		model.EventTaskCreated, model.EventTaskUpdated, model.EventTaskMoved, model.EventTaskDeleted,
+		model.EventBaseCustomFieldGroupCreated, model.EventBaseCustomFieldGroupUpdated, model.EventBaseCustomFieldGroupDeleted,
+		model.EventCustomFieldGroupCreated, model.EventCustomFieldGroupUpdated, model.EventCustomFieldGroupMoved, model.EventCustomFieldGroupDeleted,
+		model.EventCustomFieldCreated, model.EventCustomFieldUpdated, model.EventCustomFieldDeleted:
 		if !auth.CanWriteBoard(access) {
 			return ErrForbiddenBoardWrite
 		}
@@ -407,6 +410,29 @@ func (s *Service) dispatchOp(ctx context.Context, tx pgx.Tx, oc opContext, opTyp
 		return handleCommentUpdated(ctx, tx, oc, raw)
 	case model.EventCommentDeleted:
 		return handleCommentDeleted(ctx, tx, oc, raw)
+
+	case model.EventBaseCustomFieldGroupCreated:
+		return handleBaseCustomFieldGroupCreated(ctx, tx, oc, raw)
+	case model.EventBaseCustomFieldGroupUpdated:
+		return handleBaseCustomFieldGroupUpdated(ctx, tx, oc, raw)
+	case model.EventBaseCustomFieldGroupDeleted:
+		return handleBaseCustomFieldGroupDeleted(ctx, tx, oc, raw)
+
+	case model.EventCustomFieldGroupCreated:
+		return handleCustomFieldGroupCreated(ctx, tx, oc, raw)
+	case model.EventCustomFieldGroupUpdated:
+		return handleCustomFieldGroupUpdated(ctx, tx, oc, raw)
+	case model.EventCustomFieldGroupMoved:
+		return handleCustomFieldGroupMoved(ctx, tx, oc, raw)
+	case model.EventCustomFieldGroupDeleted:
+		return handleCustomFieldGroupDeleted(ctx, tx, oc, raw)
+
+	case model.EventCustomFieldCreated:
+		return handleCustomFieldCreated(ctx, tx, oc, raw)
+	case model.EventCustomFieldUpdated:
+		return handleCustomFieldUpdated(ctx, tx, oc, raw)
+	case model.EventCustomFieldDeleted:
+		return handleCustomFieldDeleted(ctx, tx, oc, raw)
 
 	default:
 		return opOutcome{}, fmt.Errorf("%w: unsupported op type %q", ErrInvalidPayload, opType)

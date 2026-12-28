@@ -2,6 +2,7 @@ package sync
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -28,10 +29,13 @@ type BoardSnapshot struct {
 	Labels        []model.Label         `json:"labels"`
 	CardLabels    []model.CardLabel     `json:"cardLabels"`
 	CardAssignees []model.CardAssignee  `json:"cardAssignees"`
-	TaskLists     []model.TaskList      `json:"taskLists"`
-	Tasks         []model.Task          `json:"tasks"`
-	Comments      []model.Comment       `json:"comments"`
-	Members       []model.MemberProfile `json:"members"`
+	TaskLists             []model.TaskList             `json:"taskLists"`
+	Tasks                 []model.Task                 `json:"tasks"`
+	Comments              []model.Comment              `json:"comments"`
+	BaseCustomFieldGroups []model.BaseCustomFieldGroup `json:"baseCustomFieldGroups"`
+	CustomFieldGroups     []model.CustomFieldGroup     `json:"customFieldGroups"`
+	CustomFields          []model.CustomField          `json:"customFields"`
+	Members               []model.MemberProfile        `json:"members"`
 }
 
 // GetBoardSnapshot exports a consistent point-in-time snapshot of all active board entities
@@ -48,6 +52,9 @@ func (s *Service) GetBoardSnapshot(ctx context.Context, boardID, callerUserID uu
 	snap.TaskLists = make([]model.TaskList, 0)
 	snap.Tasks = make([]model.Task, 0)
 	snap.Comments = make([]model.Comment, 0)
+	snap.BaseCustomFieldGroups = make([]model.BaseCustomFieldGroup, 0)
+	snap.CustomFieldGroups = make([]model.CustomFieldGroup, 0)
+	snap.CustomFields = make([]model.CustomField, 0)
 	snap.Members = make([]model.MemberProfile, 0)
 
 	err := db.WithTx(ctx, s.pool, pgx.TxOptions{
@@ -106,6 +113,18 @@ func (s *Service) GetBoardSnapshot(ctx context.Context, boardID, callerUserID uu
 		}
 		// Comments
 		if err := loadComments(ctx, tx, boardID, &snap.Comments); err != nil {
+			return err
+		}
+		// Base Custom Field Groups (board templates)
+		if err := loadBaseCustomFieldGroups(ctx, tx, boardID, &snap.BaseCustomFieldGroups); err != nil {
+			return err
+		}
+		// Card Custom Field Groups
+		if err := loadCustomFieldGroups(ctx, tx, boardID, &snap.CustomFieldGroups); err != nil {
+			return err
+		}
+		// Card Custom Fields
+		if err := loadCustomFields(ctx, tx, boardID, &snap.CustomFields); err != nil {
 			return err
 		}
 		// Board members display metadata
@@ -371,6 +390,106 @@ func loadComments(ctx context.Context, tx pgx.Tx, boardID uuid.UUID, dst *[]mode
 		}
 		cm.BodyHLC, _ = hlc.FormatPacked(bHLC)
 		*dst = append(*dst, cm)
+	}
+	return rows.Err()
+}
+
+func loadBaseCustomFieldGroups(ctx context.Context, tx pgx.Tx, boardID uuid.UUID, dst *[]model.BaseCustomFieldGroup) error {
+	rows, err := tx.Query(ctx, `
+		SELECT id, board_id, name, fields, position,
+		       meta_hlc, meta_actor_id, created_at, updated_at, deleted_at
+		FROM base_custom_field_groups
+		WHERE board_id = $1 AND deleted_at IS NULL
+		ORDER BY position ASC, id ASC
+	`, boardID)
+	if err != nil {
+		return fmt.Errorf("query base_custom_field_groups: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var bg model.BaseCustomFieldGroup
+		var fieldsRaw []byte
+		var mHLC int64
+		if err := rows.Scan(
+			&bg.ID, &bg.BoardID, &bg.Name, &fieldsRaw, &bg.Position,
+			&mHLC, &bg.MetaActorID, &bg.CreatedAt, &bg.UpdatedAt, &bg.DeletedAt,
+		); err != nil {
+			return fmt.Errorf("scan base_custom_field_group: %w", err)
+		}
+		bg.MetaHLC, _ = hlc.FormatPacked(mHLC)
+		bg.Fields = make([]model.BaseCustomFieldTemplate, 0)
+		if len(fieldsRaw) > 0 {
+			_ = json.Unmarshal(fieldsRaw, &bg.Fields)
+		}
+		*dst = append(*dst, bg)
+	}
+	return rows.Err()
+}
+
+func loadCustomFieldGroups(ctx context.Context, tx pgx.Tx, boardID uuid.UUID, dst *[]model.CustomFieldGroup) error {
+	rows, err := tx.Query(ctx, `
+		SELECT g.id, g.board_id, g.card_id, g.name, g.position,
+		       g.placement_hlc, g.placement_actor_id, g.name_hlc, g.name_actor_id,
+		       g.created_at, g.updated_at, g.deleted_at
+		FROM custom_field_groups g
+		JOIN cards c ON c.id = g.card_id AND c.board_id = g.board_id AND c.deleted_at IS NULL AND c.archived_at IS NULL
+		JOIN lists l ON l.id = c.list_id AND l.board_id = c.board_id AND l.deleted_at IS NULL AND l.is_archive = false
+		WHERE g.board_id = $1 AND g.deleted_at IS NULL
+		ORDER BY g.card_id ASC, g.position ASC, g.id ASC
+	`, boardID)
+	if err != nil {
+		return fmt.Errorf("query custom_field_groups: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var g model.CustomFieldGroup
+		var pHLC, nHLC int64
+		if err := rows.Scan(
+			&g.ID, &g.BoardID, &g.CardID, &g.Name, &g.Position,
+			&pHLC, &g.PlacementActorID, &nHLC, &g.NameActorID,
+			&g.CreatedAt, &g.UpdatedAt, &g.DeletedAt,
+		); err != nil {
+			return fmt.Errorf("scan custom_field_group: %w", err)
+		}
+		g.PlacementHLC, _ = hlc.FormatPacked(pHLC)
+		g.NameHLC, _ = hlc.FormatPacked(nHLC)
+		*dst = append(*dst, g)
+	}
+	return rows.Err()
+}
+
+func loadCustomFields(ctx context.Context, tx pgx.Tx, boardID uuid.UUID, dst *[]model.CustomField) error {
+	rows, err := tx.Query(ctx, `
+		SELECT f.id, f.board_id, f.group_id, f.name, f.value, f.show_on_front, f.position,
+		       f.name_hlc, f.name_actor_id,
+		       f.value_hlc, f.value_actor_id,
+		       f.show_on_front_hlc, f.show_on_front_actor_id,
+		       f.created_at, f.updated_at, f.deleted_at
+		FROM custom_fields f
+		JOIN custom_field_groups g ON g.id = f.group_id AND g.board_id = f.board_id AND g.deleted_at IS NULL
+		JOIN cards c ON c.id = g.card_id AND c.board_id = g.board_id AND c.deleted_at IS NULL AND c.archived_at IS NULL
+		JOIN lists l ON l.id = c.list_id AND l.board_id = c.board_id AND l.deleted_at IS NULL AND l.is_archive = false
+		WHERE f.board_id = $1 AND f.deleted_at IS NULL
+		ORDER BY f.group_id ASC, f.position ASC, f.id ASC
+	`, boardID)
+	if err != nil {
+		return fmt.Errorf("query custom_fields: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cf model.CustomField
+		var nHLC, vHLC, sHLC int64
+		if err := rows.Scan(
+			&cf.ID, &cf.BoardID, &cf.GroupID, &cf.Name, &cf.Value, &cf.ShowOnFrontOfCard, &cf.Position,
+			&nHLC, &cf.NameActorID, &vHLC, &cf.ValueActorID, &sHLC, &cf.ShowOnFrontActorID,
+			&cf.CreatedAt, &cf.UpdatedAt, &cf.DeletedAt,
+		); err != nil {
+			return fmt.Errorf("scan custom_field: %w", err)
+		}
+		cf.NameHLC, _ = hlc.FormatPacked(nHLC)
+		cf.ValueHLC, _ = hlc.FormatPacked(vHLC)
+		cf.ShowOnFrontHLC, _ = hlc.FormatPacked(sHLC)
+		*dst = append(*dst, cf)
 	}
 	return rows.Err()
 }

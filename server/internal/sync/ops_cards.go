@@ -657,12 +657,14 @@ func handleCardUnarchived(ctx context.Context, tx pgx.Tx, oc opContext, raw json
 	events := []stagedEvent{{
 		Type: model.EventCardUnarchived,
 		Payload: map[string]any{
-			"card":          cur,
-			"cardLabels":    children.CardLabels,
-			"cardAssignees": children.CardAssignees,
-			"taskLists":     children.TaskLists,
-			"tasks":         children.Tasks,
-			"comments":      children.Comments,
+			"card":              cur,
+			"cardLabels":        children.CardLabels,
+			"cardAssignees":     children.CardAssignees,
+			"taskLists":         children.TaskLists,
+			"tasks":             children.Tasks,
+			"comments":          children.Comments,
+			"customFieldGroups": children.CustomFieldGroups,
+			"customFields":      children.CustomFields,
 		},
 	}}
 
@@ -750,6 +752,26 @@ func cascadeSoftDeleteCardsChildrenTx(ctx context.Context, tx pgx.Tx, boardID uu
 		WHERE board_id = $2 AND card_id = ANY($3) AND deleted_at IS NULL
 	`, now, boardID, cardIDs); err != nil {
 		return fmt.Errorf("cascade soft-delete card_assignees: %w", err)
+	}
+
+	if _, err := tx.Exec(ctx, `
+		UPDATE custom_fields
+		SET deleted_at = $1, updated_at = $1
+		WHERE board_id = $2
+		  AND deleted_at IS NULL
+		  AND group_id IN (
+		      SELECT id FROM custom_field_groups WHERE board_id = $2 AND card_id = ANY($3)
+		  )
+	`, now, boardID, cardIDs); err != nil {
+		return fmt.Errorf("cascade soft-delete card custom_fields: %w", err)
+	}
+
+	if _, err := tx.Exec(ctx, `
+		UPDATE custom_field_groups
+		SET deleted_at = $1, updated_at = $1
+		WHERE board_id = $2 AND card_id = ANY($3) AND deleted_at IS NULL
+	`, now, boardID, cardIDs); err != nil {
+		return fmt.Errorf("cascade soft-delete card custom_field_groups: %w", err)
 	}
 
 	return nil

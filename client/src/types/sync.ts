@@ -1,8 +1,12 @@
 import type {
+  BaseCustomFieldGroupEntity,
+  BaseCustomFieldTemplate,
   CardAssigneeEntity,
   CardEntity,
   CardLabelEntity,
   CommentEntity,
+  CustomFieldEntity,
+  CustomFieldGroupEntity,
   LabelEntity,
   ListEntity,
   TaskEntity,
@@ -40,11 +44,22 @@ export type BoardEventType =
   | 'TASK_DELETED'
   | 'COMMENT_CREATED'
   | 'COMMENT_UPDATED'
-  | 'COMMENT_DELETED';
+  | 'COMMENT_DELETED'
+  | 'BASE_CUSTOM_FIELD_GROUP_CREATED'
+  | 'BASE_CUSTOM_FIELD_GROUP_UPDATED'
+  | 'BASE_CUSTOM_FIELD_GROUP_DELETED'
+  | 'CUSTOM_FIELD_GROUP_CREATED'
+  | 'CUSTOM_FIELD_GROUP_UPDATED'
+  | 'CUSTOM_FIELD_GROUP_MOVED'
+  | 'CUSTOM_FIELD_GROUP_REBALANCED'
+  | 'CUSTOM_FIELD_GROUP_DELETED'
+  | 'CUSTOM_FIELD_CREATED'
+  | 'CUSTOM_FIELD_UPDATED'
+  | 'CUSTOM_FIELD_DELETED';
 
 export type MutableOpType = Exclude<
   BoardEventType,
-  'LIST_REBALANCED' | 'TASK_LIST_REBALANCED' | 'TASK_REBALANCED'
+  'LIST_REBALANCED' | 'TASK_LIST_REBALANCED' | 'TASK_REBALANCED' | 'CUSTOM_FIELD_GROUP_REBALANCED'
 >;
 
 export interface OpPayloadMap {
@@ -113,6 +128,52 @@ export interface OpPayloadMap {
   COMMENT_CREATED: { commentId: string; cardId: string; body: string };
   COMMENT_UPDATED: { commentId: string; body: string };
   COMMENT_DELETED: { commentId: string };
+
+  BASE_CUSTOM_FIELD_GROUP_CREATED: {
+    baseGroupId: string;
+    name: string;
+    fields: BaseCustomFieldTemplate[];
+    position?: number;
+  };
+  BASE_CUSTOM_FIELD_GROUP_UPDATED: {
+    baseGroupId: string;
+    name?: string;
+    fields?: BaseCustomFieldTemplate[];
+    position?: number;
+  };
+  BASE_CUSTOM_FIELD_GROUP_DELETED: { baseGroupId: string };
+
+  CUSTOM_FIELD_GROUP_CREATED: {
+    groupId: string;
+    cardId: string;
+    name: string;
+    position: number;
+    fields?: Array<{
+      fieldId: string;
+      name: string;
+      showOnFrontOfCard: boolean;
+      position: number;
+    }>;
+  };
+  CUSTOM_FIELD_GROUP_UPDATED: { groupId: string; name: string };
+  CUSTOM_FIELD_GROUP_MOVED: { groupId: string; position: number };
+  CUSTOM_FIELD_GROUP_DELETED: { groupId: string };
+
+  CUSTOM_FIELD_CREATED: {
+    fieldId: string;
+    groupId: string;
+    name: string;
+    value?: string;
+    showOnFrontOfCard?: boolean;
+    position: number;
+  };
+  CUSTOM_FIELD_UPDATED: {
+    fieldId: string;
+    name?: string;
+    value?: string;
+    showOnFrontOfCard?: boolean;
+  };
+  CUSTOM_FIELD_DELETED: { fieldId: string };
 }
 
 export interface PositionedUpdate {
@@ -146,7 +207,10 @@ export type ReconcileEntity =
   | CardAssigneeEntity
   | TaskListEntity
   | TaskEntity
-  | CommentEntity;
+  | CommentEntity
+  | BaseCustomFieldGroupEntity
+  | CustomFieldGroupEntity
+  | CustomFieldEntity;
 
 export type SyncEntityKind =
   | 'list'
@@ -156,7 +220,10 @@ export type SyncEntityKind =
   | 'cardAssignee'
   | 'taskList'
   | 'task'
-  | 'comment';
+  | 'comment'
+  | 'baseCustomFieldGroup'
+  | 'customFieldGroup'
+  | 'customField';
 
 export interface OpResponse {
   alreadyProcessed?: boolean;

@@ -186,6 +186,9 @@ func (w *Worker) RunOnce(ctx context.Context) (Stats, error) {
 	tombstoneCutoff := now.Add(-TombstoneRetention)
 	tombstoneTables := []string{
 		"comments",
+		"custom_fields",
+		"custom_field_groups",
+		"base_custom_field_groups",
 		"tasks",
 		"task_lists",
 		"card_labels",
