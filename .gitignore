@@ -1,0 +1,26 @@
+# Environment
+.env
+.env.local
+
+# Binaries & build outputs
+bin/
+server/bin/
+server/coverage.out
+*.exe
+*.test
+*.out
+
+# Frontend
+client/node_modules/
+client/dist/
+client/.vite/
+server/internal/web/dist/*
+!server/internal/web/dist/.gitkeep
+
+# OS / Editor
+.DS_Store
+*.swp
+*.swo
+
+# plugins
+.agents/

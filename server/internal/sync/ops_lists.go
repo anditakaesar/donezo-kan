@@ -1,0 +1,440 @@
+package sync
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"donezo-kanban/server/internal/hlc"
+	"donezo-kanban/server/internal/model"
+)
+
+func handleListCreated(ctx context.Context, tx pgx.Tx, oc opContext, raw json.RawMessage) (opOutcome, error) {
+	var p struct {
+		ListID   uuid.UUID `json:"listId"`
+		Title    string    `json:"title"`
+		Color    *string   `json:"color"`
+		Position float64   `json:"position"`
+	}
+	if err := decodeStrictPayload(raw, &p); err != nil {
+		return opOutcome{}, err
+	}
+	if p.ListID == uuid.Nil {
+		return opOutcome{}, fmt.Errorf("%w: listId is required", ErrInvalidPayload)
+	}
+	title, err := validateTitle(p.Title)
+	if err != nil {
+		return opOutcome{}, err
+	}
+	color, err := validateOptionalHexColor(p.Color)
+	if err != nil {
+		return opOutcome{}, err
+	}
+	if !IsValidPosition(p.Position) {
+		return opOutcome{}, fmt.Errorf("%w: invalid position", ErrInvalidPayload)
+	}
+
+	// Check duplicate client UUID gracefully.
+	if existing, exists, err := scanListForUpdate(ctx, tx, oc.boardID, p.ListID); err != nil {
+		return opOutcome{}, err
+	} else if exists {
+		reason := ReasonLWWStale
+		if existing.DeletedAt != nil {
+			reason = ReasonEntityDeleted
+		}
+		return opOutcome{won: false, reason: reason, currentEntity: existing}, nil
+	}
+
+	var list model.List
+	err = tx.QueryRow(ctx, `
+		INSERT INTO lists (
+			id, board_id, title, color, position,
+			placement_hlc, placement_actor_id,
+			title_hlc, title_actor_id,
+			color_hlc, color_actor_id,
+			created_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $6, $7, $6, $7, $8, $8)
+		RETURNING id, board_id, title, color, position, created_at, updated_at, deleted_at
+	`, p.ListID, oc.boardID, title, color, p.Position, oc.packedHLC, oc.actorID, oc.now).Scan(
+		&list.ID, &list.BoardID, &list.Title, &list.Color, &list.Position,
+		&list.CreatedAt, &list.UpdatedAt, &list.DeletedAt,
+	)
+	if err != nil {
+		return opOutcome{}, fmt.Errorf("insert list: %w", err)
+	}
+	list.PlacementHLC, list.PlacementActorID = oc.hlcWire, oc.actorID
+	list.TitleHLC, list.TitleActorID = oc.hlcWire, oc.actorID
+	list.ColorHLC, list.ColorActorID = oc.hlcWire, oc.actorID
+
+	events := []stagedEvent{{
+		Type:    model.EventListCreated,
+		Payload: map[string]any{"list": list},
+	}}
+
+	rebalancedEvent, rebalanced, err := maybeRebalanceBoardLists(ctx, tx, oc.boardID)
+	if err != nil {
+		return opOutcome{}, err
+	}
+	if rebalanced {
+		events = append(events, rebalancedEvent)
+	}
+
+	return opOutcome{won: true, events: events, rebalanced: rebalanced}, nil
+}
+
+func handleListUpdated(ctx context.Context, tx pgx.Tx, oc opContext, raw json.RawMessage) (opOutcome, error) {
+	var p struct {
+		ListID uuid.UUID        `json:"listId"`
+		Title  Optional[string] `json:"title"`
+		Color  Optional[string] `json:"color"`
+	}
+	if err := decodeStrictPayload(raw, &p); err != nil {
+		return opOutcome{}, err
+	}
+	if p.ListID == uuid.Nil || (!p.Title.Set && !p.Color.Set) {
+		return opOutcome{}, fmt.Errorf("%w: listId and at least one field are required", ErrInvalidPayload)
+	}
+
+	var newTitle string
+	if p.Title.Set {
+		if p.Title.Value == nil {
+			return opOutcome{}, fmt.Errorf("%w: title cannot be null", ErrInvalidPayload)
+		}
+		var err error
+		if newTitle, err = validateTitle(*p.Title.Value); err != nil {
+			return opOutcome{}, err
+		}
+	}
+	var newColor *string
+	if p.Color.Set {
+		var err error
+		if newColor, err = validateOptionalHexColor(p.Color.Value); err != nil {
+			return opOutcome{}, err
+		}
+	}
+
+	cur, pHLC, tHLC, cHLC, isArchive, exists, err := scanListRawForUpdate(ctx, tx, oc.boardID, p.ListID)
+	if err != nil {
+		return opOutcome{}, err
+	}
+	if !exists {
+		return opOutcome{won: false, reason: ReasonEntityDeleted}, nil
+	}
+	if isArchive {
+		return opOutcome{}, fmt.Errorf("%w: cannot modify system archive list", ErrInvalidPayload)
+	}
+	if cur.DeletedAt != nil {
+		return opOutcome{won: false, reason: ReasonEntityDeleted, currentEntity: cur}, nil
+	}
+
+	anyWon := false
+	if p.Title.Set && hlc.Wins(oc.packedHLC, oc.actorID, tHLC, cur.TitleActorID) {
+		cur.Title = newTitle
+		tHLC = oc.packedHLC
+		cur.TitleHLC = oc.hlcWire
+		cur.TitleActorID = oc.actorID
+		anyWon = true
+	}
+	if p.Color.Set && hlc.Wins(oc.packedHLC, oc.actorID, cHLC, cur.ColorActorID) {
+		cur.Color = newColor
+		cHLC = oc.packedHLC
+		cur.ColorHLC = oc.hlcWire
+		cur.ColorActorID = oc.actorID
+		anyWon = true
+	}
+
+	if !anyWon {
+		return opOutcome{won: false, reason: ReasonLWWStale, currentEntity: cur}, nil
+	}
+	_ = pHLC
+
+	if err := tx.QueryRow(ctx, `
+		UPDATE lists
+		SET title = $1, title_hlc = $2, title_actor_id = $3,
+		    color = $4, color_hlc = $5, color_actor_id = $6,
+		    updated_at = $7
+		WHERE id = $8 AND board_id = $9
+		RETURNING updated_at
+	`, cur.Title, tHLC, cur.TitleActorID, cur.Color, cHLC, cur.ColorActorID, oc.now, cur.ID, oc.boardID).Scan(&cur.UpdatedAt); err != nil {
+		return opOutcome{}, fmt.Errorf("update list: %w", err)
+	}
+
+	return opOutcome{
+		won: true,
+		events: []stagedEvent{{
+			Type:    model.EventListUpdated,
+			Payload: map[string]any{"list": cur},
+		}},
+	}, nil
+}
+
+func handleListMoved(ctx context.Context, tx pgx.Tx, oc opContext, raw json.RawMessage) (opOutcome, error) {
+	var p struct {
+		ListID   uuid.UUID `json:"listId"`
+		Position float64   `json:"position"`
+	}
+	if err := decodeStrictPayload(raw, &p); err != nil {
+		return opOutcome{}, err
+	}
+	if p.ListID == uuid.Nil || !IsValidPosition(p.Position) {
+		return opOutcome{}, fmt.Errorf("%w: listId and positive position are required", ErrInvalidPayload)
+	}
+
+	cur, pHLC, _, _, isArchive, exists, err := scanListRawForUpdate(ctx, tx, oc.boardID, p.ListID)
+	if err != nil {
+		return opOutcome{}, err
+	}
+	if !exists {
+		return opOutcome{won: false, reason: ReasonEntityDeleted}, nil
+	}
+	if isArchive {
+		return opOutcome{}, fmt.Errorf("%w: cannot move system archive list", ErrInvalidPayload)
+	}
+	if cur.DeletedAt != nil {
+		return opOutcome{won: false, reason: ReasonEntityDeleted, currentEntity: cur}, nil
+	}
+
+	if !hlc.Wins(oc.packedHLC, oc.actorID, pHLC, cur.PlacementActorID) {
+		return opOutcome{won: false, reason: ReasonLWWStale, currentEntity: cur}, nil
+	}
+
+	cur.Position = p.Position
+	cur.PlacementHLC = oc.hlcWire
+	cur.PlacementActorID = oc.actorID
+	if err := tx.QueryRow(ctx, `
+		UPDATE lists
+		SET position = $1, placement_hlc = $2, placement_actor_id = $3, updated_at = $4
+		WHERE id = $5 AND board_id = $6
+		RETURNING updated_at
+	`, cur.Position, oc.packedHLC, oc.actorID, oc.now, cur.ID, oc.boardID).Scan(&cur.UpdatedAt); err != nil {
+		return opOutcome{}, fmt.Errorf("move list: %w", err)
+	}
+
+	events := []stagedEvent{{
+		Type:    model.EventListMoved,
+		Payload: map[string]any{"list": cur},
+	}}
+	rebalancedEvent, rebalanced, err := maybeRebalanceBoardLists(ctx, tx, oc.boardID)
+	if err != nil {
+		return opOutcome{}, err
+	}
+	if rebalanced {
+		events = append(events, rebalancedEvent)
+	}
+
+	return opOutcome{won: true, events: events, rebalanced: rebalanced}, nil
+}
+
+func handleListDeleted(ctx context.Context, tx pgx.Tx, oc opContext, raw json.RawMessage) (opOutcome, error) {
+	var p struct {
+		ListID uuid.UUID `json:"listId"`
+	}
+	if err := decodeStrictPayload(raw, &p); err != nil {
+		return opOutcome{}, err
+	}
+	if p.ListID == uuid.Nil {
+		return opOutcome{}, fmt.Errorf("%w: listId is required", ErrInvalidPayload)
+	}
+
+	cur, _, _, _, isArchive, exists, err := scanListRawForUpdate(ctx, tx, oc.boardID, p.ListID)
+	if err != nil {
+		return opOutcome{}, err
+	}
+	if !exists {
+		return opOutcome{won: false, reason: ReasonEntityDeleted}, nil
+	}
+	if isArchive {
+		return opOutcome{}, fmt.Errorf("%w: cannot delete system archive list", ErrInvalidPayload)
+	}
+	if cur.DeletedAt != nil {
+		return opOutcome{won: false, reason: ReasonEntityDeleted, currentEntity: cur}, nil
+	}
+
+	if err := tx.QueryRow(ctx, `
+		UPDATE lists
+		SET deleted_at = $1, updated_at = $1
+		WHERE id = $2 AND board_id = $3
+		RETURNING deleted_at, updated_at
+	`, oc.now, cur.ID, oc.boardID).Scan(&cur.DeletedAt, &cur.UpdatedAt); err != nil {
+		return opOutcome{}, fmt.Errorf("soft-delete list: %w", err)
+	}
+
+	// Cascade soft-delete to all active cards in this list (and their children) inside the same tx
+	// so offline CARD_UPDATED / CARD_MOVED ops cannot produce orphaned events or resurrect cards.
+	rows, err := tx.Query(ctx, `
+		UPDATE cards
+		SET deleted_at = $1, updated_at = $1
+		WHERE board_id = $2 AND list_id = $3 AND deleted_at IS NULL
+		RETURNING id
+	`, oc.now, oc.boardID, cur.ID)
+	if err != nil {
+		return opOutcome{}, fmt.Errorf("cascade soft-delete list cards: %w", err)
+	}
+	var deletedCardIDs []uuid.UUID
+	for rows.Next() {
+		var cid uuid.UUID
+		if err := rows.Scan(&cid); err != nil {
+			rows.Close()
+			return opOutcome{}, fmt.Errorf("scan cascade deleted card id: %w", err)
+		}
+		deletedCardIDs = append(deletedCardIDs, cid)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return opOutcome{}, fmt.Errorf("iterate cascade deleted card ids: %w", err)
+	}
+	if err := cascadeSoftDeleteCardsChildrenTx(ctx, tx, oc.boardID, deletedCardIDs, oc.now); err != nil {
+		return opOutcome{}, err
+	}
+
+	return opOutcome{
+		won: true,
+		events: []stagedEvent{{
+			Type: model.EventListDeleted,
+			Payload: map[string]any{
+				"listId":    cur.ID,
+				"deletedAt": cur.DeletedAt,
+			},
+		}},
+	}, nil
+}
+
+// maybeRebalanceBoardLists checks adjacent gaps across active lists on the board;
+// if < 0.0001, resets positions to 65536*(i+1) WITHOUT modifying placement_hlc or placement_actor_id.
+func maybeRebalanceBoardLists(ctx context.Context, tx pgx.Tx, boardID uuid.UUID) (stagedEvent, bool, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT id, position
+		FROM lists
+		WHERE board_id = $1 AND deleted_at IS NULL AND is_archive = false
+		ORDER BY position ASC, id ASC
+		FOR UPDATE
+	`, boardID)
+	if err != nil {
+		return stagedEvent{}, false, fmt.Errorf("lock lists for rebalance check: %w", err)
+	}
+	items := make([]PositionedItem, 0)
+	for rows.Next() {
+		var it PositionedItem
+		if err := rows.Scan(&it.ID, &it.Position); err != nil {
+			rows.Close()
+			return stagedEvent{}, false, err
+		}
+		items = append(items, it)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return stagedEvent{}, false, err
+	}
+
+	if !NeedsRebalance(items) {
+		return stagedEvent{}, false, nil
+	}
+
+	rebalanced := ComputeRebalancedPositions(items)
+	for _, it := range rebalanced {
+		if _, err := tx.Exec(ctx, `
+			UPDATE lists SET position = $1 WHERE id = $2 AND board_id = $3
+		`, it.Position, it.ID, boardID); err != nil {
+			return stagedEvent{}, false, fmt.Errorf("rebalance list position: %w", err)
+		}
+	}
+
+	return stagedEvent{
+		Type: model.EventListRebalanced,
+		Payload: map[string]any{
+			"scope":     "lists",
+			"positions": rebalanced,
+		},
+	}, true, nil
+}
+
+func scanListForUpdate(ctx context.Context, tx pgx.Tx, boardID, listID uuid.UUID) (model.List, bool, error) {
+	l, _, _, _, _, exists, err := scanListRawForUpdate(ctx, tx, boardID, listID)
+	return l, exists, err
+}
+
+func scanListRawForUpdate(ctx context.Context, tx pgx.Tx, boardID, listID uuid.UUID) (model.List, int64, int64, int64, bool, bool, error) {
+	var l model.List
+	var pHLC, tHLC, cHLC int64
+	var isArchive bool
+	err := tx.QueryRow(ctx, `
+		SELECT id, board_id, title, color, position,
+		       placement_hlc, placement_actor_id,
+		       title_hlc, title_actor_id,
+		       color_hlc, color_actor_id,
+		       is_archive,
+		       created_at, updated_at, deleted_at
+		FROM lists
+		WHERE id = $1 AND board_id = $2
+		FOR UPDATE
+	`, listID, boardID).Scan(
+		&l.ID, &l.BoardID, &l.Title, &l.Color, &l.Position,
+		&pHLC, &l.PlacementActorID,
+		&tHLC, &l.TitleActorID,
+		&cHLC, &l.ColorActorID,
+		&isArchive,
+		&l.CreatedAt, &l.UpdatedAt, &l.DeletedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return model.List{}, 0, 0, 0, false, false, nil
+	}
+	if err != nil {
+		return model.List{}, 0, 0, 0, false, false, fmt.Errorf("lock list: %w", err)
+	}
+	l.PlacementHLC, _ = hlc.FormatPacked(pHLC)
+	l.TitleHLC, _ = hlc.FormatPacked(tHLC)
+	l.ColorHLC, _ = hlc.FormatPacked(cHLC)
+	return l, pHLC, tHLC, cHLC, isArchive, true, nil
+}
+
+// ensureArchiveListIDTx resolves or lazily creates the board's hidden system archive list
+// inside the caller's transaction.
+func ensureArchiveListIDTx(ctx context.Context, tx pgx.Tx, boardID uuid.UUID, now time.Time) (uuid.UUID, error) {
+	var archiveID uuid.UUID
+	err := tx.QueryRow(ctx, `
+		SELECT id
+		FROM lists
+		WHERE board_id = $1 AND is_archive = true AND deleted_at IS NULL
+		FOR SHARE
+	`, boardID).Scan(&archiveID)
+	if err == nil {
+		return archiveID, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, fmt.Errorf("lookup archive list: %w", err)
+	}
+
+	newID := uuid.New()
+	_, err = tx.Exec(ctx, `
+		INSERT INTO lists (
+			id, board_id, title, color, position,
+			placement_hlc, placement_actor_id,
+			title_hlc, title_actor_id,
+			color_hlc, color_actor_id,
+			is_archive, created_at, updated_at
+		) VALUES (
+			$1, $2, '__archive__', NULL, 1,
+			0, 'system', 0, 'system', 0, 'system',
+			true, $3, $3
+		)
+		ON CONFLICT (board_id) WHERE is_archive = true AND deleted_at IS NULL DO NOTHING
+	`, newID, boardID, now)
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("create archive list: %w", err)
+	}
+
+	if err := tx.QueryRow(ctx, `
+		SELECT id
+		FROM lists
+		WHERE board_id = $1 AND is_archive = true AND deleted_at IS NULL
+		FOR SHARE
+	`, boardID).Scan(&archiveID); err != nil {
+		return uuid.Nil, fmt.Errorf("reload archive list: %w", err)
+	}
+	return archiveID, nil
+}

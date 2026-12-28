@@ -1,0 +1,550 @@
+Project kanban_production_v1 {
+  database_type: 'PostgreSQL'
+  Note: '''
+    # Offline-First Multi-User Kanban — Production v1 Schema
+    Aligned with production-architecture.md:
+    - Auth: Email/password (Argon2id), opaque SHA-256 hashed HttpOnly sessions, admin-bootstrapped single-use invites/resets (SSO/identity_providers deferred to v2)
+    - RBAC: Hierarchical project_members + board_members
+    - Full-board offline-first sync: client-generated UUID PKs, packed 64-bit HLC per-field LWW, LWW-Element-Set relations, delete-wins tombstones, composite board-scoped FKs
+    - Sync backbone: per-board contiguous seq (boards.last_seq / boards.min_seq watermark), board-scoped processed_ops, wake-up-only pg_notify
+  '''
+}
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+Enum auth_token_type {
+  invite
+  password_reset
+}
+
+Enum project_role {
+  owner
+  admin
+  member
+}
+
+Enum board_role {
+  owner
+  editor
+  viewer
+}
+
+Enum notification_type {
+  card_assigned
+  card_commented
+  card_mentioned
+  card_due_soon
+  board_invited
+}
+
+Enum board_event_type {
+  LIST_CREATED
+  LIST_MOVED
+  LIST_UPDATED
+  LIST_REBALANCED
+  LIST_DELETED
+  CARD_CREATED
+  CARD_MOVED
+  CARD_UPDATED
+  CARD_DELETED
+  LABEL_CREATED
+  LABEL_UPDATED
+  LABEL_DELETED
+  CARD_LABEL_ATTACHED
+  CARD_LABEL_DETACHED
+  CARD_ASSIGNEE_ADDED
+  CARD_ASSIGNEE_REMOVED
+  TASK_LIST_CREATED
+  TASK_LIST_UPDATED
+  TASK_LIST_MOVED
+  TASK_LIST_REBALANCED
+  TASK_LIST_DELETED
+  TASK_CREATED
+  TASK_UPDATED
+  TASK_MOVED
+  TASK_REBALANCED
+  TASK_DELETED
+  COMMENT_CREATED
+  COMMENT_UPDATED
+  COMMENT_DELETED
+}
+
+// ---------------------------------------------------------------------------
+// Reusable Partials
+// ---------------------------------------------------------------------------
+
+TablePartial timestamps {
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+}
+
+TablePartial soft_delete {
+  deleted_at timestamptz [null, note: 'Delete-wins tombstone for offline sync catch-up (GC after 30-day retention watermark)']
+}
+
+// ---------------------------------------------------------------------------
+// Identity, Onboarding & Sessions (Email/Password v1)
+// ---------------------------------------------------------------------------
+
+Table users {
+  id uuid [pk, default: `gen_random_uuid()`]
+  email text [unique, not null, note: 'Normalized lowercase email (citext or lower(email) unique index)']
+  name text [not null]
+  avatar_url text [null]
+  password_hash text [not null, note: 'Argon2id PHC string (nullable only if OIDC/SSO is added in v2)']
+  is_admin boolean [not null, default: false, note: 'Instance admin for user/invite provisioning; does not bypass private board RBAC']
+  is_deactivated boolean [not null, default: false]
+  password_changed_at timestamptz [not null, default: `now()`]
+
+  ~timestamps
+
+  indexes {
+    (`lower(email)`) [unique, name: 'uq_users_email_lower']
+    is_deactivated [name: 'idx_users_is_deactivated']
+  }
+
+  Note: 'Core user identity only. UI preferences, sessions, and invite/reset tokens live in separate tables.'
+}
+
+Table user_preferences {
+  user_id uuid [pk, ref: - users.id]
+  subscribe_to_own_cards boolean [not null, default: true]
+  subscribe_when_commenting boolean [not null, default: true]
+  locale text [not null, default: 'en']
+  updated_at timestamptz [not null, default: `now()`]
+
+  Note: 'Per-user UI and notification preferences isolated from auth credentials.'
+}
+
+Table user_sessions {
+  id uuid [pk, default: `gen_random_uuid()`]
+  user_id uuid [not null, ref: > users.id]
+  token_hash text [unique, not null, note: 'SHA-256 hex digest of 32-byte random opaque cookie token']
+  user_agent text [null]
+  last_seen_at timestamptz [not null, default: `now()`, note: 'Used to enforce 7-day idle session timeout']
+  expires_at timestamptz [not null, note: 'Hard 30-day absolute session expiration']
+  revoked_at timestamptz [null]
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (user_id, expires_at) [name: 'idx_user_sessions_user_expires']
+    expires_at [name: 'idx_user_sessions_expires_at']
+  }
+
+  Note: 'Server-side opaque session store. Revocation immediately drops active WebSockets.'
+}
+
+Table auth_tokens {
+  id uuid [pk, default: `gen_random_uuid()`]
+  token_hash text [unique, not null, note: 'SHA-256 hex digest of 32-byte single-use token']
+  type auth_token_type [not null]
+  email text [not null, note: 'Target email address (lowercase)']
+  user_id uuid [null, ref: > users.id, note: 'Set for password_reset; null for pre-registration invites']
+  created_by_user_id uuid [null, ref: > users.id, note: 'Admin who issued the invite or reset link']
+  expires_at timestamptz [not null]
+  consumed_at timestamptz [null]
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (email, type) [name: 'idx_auth_tokens_email_type']
+    expires_at [name: 'idx_auth_tokens_expires_at']
+  }
+
+  Note: 'Single-use hashed tokens for invite-only onboarding and password resets (no mandatory SMTP).'
+}
+
+// ---------------------------------------------------------------------------
+// Projects, Boards & Hierarchical RBAC
+// ---------------------------------------------------------------------------
+
+Table projects {
+  id uuid [pk, default: `gen_random_uuid()`]
+  name text [not null]
+  description text [null]
+
+  ~timestamps
+  ~soft_delete
+
+  Note: 'Top-level team container grouping boards and shared project roles.'
+}
+
+Table project_members {
+  project_id uuid [not null, ref: > projects.id]
+  user_id uuid [not null, ref: > users.id]
+  role project_role [not null, default: 'member', note: 'owner/admin inherit owner rights on all boards in project; member requires explicit board_members row']
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (project_id, user_id) [pk]
+    user_id [name: 'idx_project_members_user_id']
+  }
+
+  Note: 'Hierarchical RBAC parent membership.'
+}
+
+Table boards {
+  id uuid [pk, default: `gen_random_uuid()`]
+  project_id uuid [not null, ref: > projects.id]
+  name text [not null]
+  position double [not null, default: 65536]
+  last_seq bigint [not null, default: 0, note: 'Per-board contiguous event counter incremented inside mutation tx']
+  min_seq bigint [not null, default: 0, note: 'Retention watermark; GET /events?since < min_seq returns 410 Gone']
+
+  ~timestamps
+  ~soft_delete
+
+  indexes {
+    (project_id, position) [name: 'idx_boards_project_position']
+  }
+
+  Note: 'Kanban board with contiguous per-board sync sequence and retention watermark.'
+}
+
+Table board_members {
+  board_id uuid [not null, ref: > boards.id]
+  user_id uuid [not null, ref: > users.id]
+  role board_role [not null, default: 'editor']
+  can_comment boolean [not null, default: true, note: 'Allows viewer role to optionally post comments']
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (board_id, user_id) [pk]
+    user_id [name: 'idx_board_members_user_id']
+  }
+
+  Note: 'Explicit board-level RBAC evaluated on REST, /ops transactions, and WS SUBSCRIBE_BOARD.'
+}
+
+// ---------------------------------------------------------------------------
+// Core Kanban Domain (Client UUIDs + Packed 64-bit HLC LWW + Tombstones)
+// ---------------------------------------------------------------------------
+
+Table lists {
+  id uuid [pk, note: 'Client-generated UUID for offline creation']
+  board_id uuid [not null, ref: > boards.id]
+  title text [not null]
+  color text [null]
+  position double [not null, default: 65536]
+
+  // Packed 64-bit HLC: (wallMs << 16) | logicalCounter; actor_id = "<user_id>:<client_id>"
+  placement_hlc bigint [not null]
+  placement_actor_id text [not null]
+  title_hlc bigint [not null]
+  title_actor_id text [not null]
+  color_hlc bigint [not null]
+  color_actor_id text [not null]
+
+  ~timestamps
+  ~soft_delete
+
+  indexes {
+    (id, board_id) [unique, name: 'uq_lists_id_board_id']
+    (board_id, position) [name: 'idx_lists_board_position']
+    (board_id, deleted_at) [name: 'idx_lists_board_active']
+  }
+
+  Note: 'Offline-capable Kanban columns with per-field HLC LWW and fractional positioning.'
+}
+
+Table cards {
+  id uuid [pk, note: 'Client-generated UUID for offline creation']
+  board_id uuid [not null, ref: > boards.id]
+  list_id uuid [not null]
+  creator_user_id uuid [null, ref: > users.id]
+  prev_list_id uuid [null, note: 'Optional pointer to previous column for quick restore']
+  title text [not null]
+  description text [null]
+  due_date timestamptz [null]
+  is_due_completed boolean [not null, default: false]
+  position double [not null, default: 65536]
+  list_changed_at timestamptz [null, note: 'Tracks cycle time in current column']
+
+  // Per-field packed 64-bit HLC LWW metadata
+  placement_hlc bigint [not null]
+  placement_actor_id text [not null]
+  title_hlc bigint [not null]
+  title_actor_id text [not null]
+  description_hlc bigint [not null]
+  description_actor_id text [not null]
+  due_date_hlc bigint [not null]
+  due_date_actor_id text [not null]
+
+  ~timestamps
+  ~soft_delete
+
+  indexes {
+    (id, board_id) [unique, name: 'uq_cards_id_board_id']
+    (list_id, position) [name: 'idx_cards_list_position']
+    (board_id, deleted_at) [name: 'idx_cards_board_active']
+    creator_user_id [name: 'idx_cards_creator_user_id']
+  }
+
+  Note: 'Core card entity. Composite FK cards.(list_id, board_id) -> lists.(id, board_id) prevents cross-board moves.'
+}
+
+// ---------------------------------------------------------------------------
+// Card Collaboration (Offline-First via /ops + board_events)
+// ---------------------------------------------------------------------------
+
+Table labels {
+  id uuid [pk, note: 'Client-generated UUID']
+  board_id uuid [not null, ref: > boards.id]
+  name text [not null]
+  color text [not null]
+  position double [not null, default: 65536]
+
+  placement_hlc bigint [not null]
+  placement_actor_id text [not null]
+  meta_hlc bigint [not null, note: 'Covers name + color edits']
+  meta_actor_id text [not null]
+
+  ~timestamps
+  ~soft_delete
+
+  indexes {
+    (id, board_id) [unique, name: 'uq_labels_id_board_id']
+    (board_id, position) [name: 'idx_labels_board_position']
+  }
+
+  Note: 'Board-scoped colored labels.'
+}
+
+Table card_labels {
+  board_id uuid [not null, ref: > boards.id]
+  card_id uuid [not null]
+  label_id uuid [not null]
+  updated_hlc bigint [not null, note: 'LWW-Element-Set timestamp so concurrent offline attach/detach converges']
+  updated_actor_id text [not null]
+  created_at timestamptz [not null, default: `now()`]
+  deleted_at timestamptz [null, note: 'Null = attached; non-null = detached tombstone (re-attachable with higher HLC)']
+
+  indexes {
+    (card_id, label_id) [pk]
+    (board_id, card_id) [name: 'idx_card_labels_board_card']
+    label_id [name: 'idx_card_labels_label_id']
+  }
+
+  Note: 'LWW-Element-Set join table with composite board-scoped FKs preventing cross-board label attachment.'
+}
+
+Table card_assignees {
+  board_id uuid [not null, ref: > boards.id]
+  card_id uuid [not null]
+  user_id uuid [not null, ref: > users.id]
+  updated_hlc bigint [not null, note: 'LWW-Element-Set timestamp for offline assign/unassign convergence']
+  updated_actor_id text [not null]
+  created_at timestamptz [not null, default: `now()`]
+  deleted_at timestamptz [null, note: 'Null = assigned; non-null = unassigned tombstone (re-assignable with higher HLC)']
+
+  indexes {
+    (card_id, user_id) [pk]
+    (board_id, card_id) [name: 'idx_card_assignees_board_card']
+    user_id [name: 'idx_card_assignees_user_id']
+  }
+
+  Note: 'Server validates assignee has effective board membership before accepting CARD_ASSIGNEE_ADDED.'
+}
+
+Table task_lists {
+  id uuid [pk, note: 'Client-generated UUID']
+  board_id uuid [not null, ref: > boards.id]
+  card_id uuid [not null]
+  name text [not null]
+  position double [not null, default: 65536]
+
+  placement_hlc bigint [not null]
+  placement_actor_id text [not null]
+  name_hlc bigint [not null]
+  name_actor_id text [not null]
+
+  ~timestamps
+  ~soft_delete
+
+  indexes {
+    (id, board_id) [unique, name: 'uq_task_lists_id_board_id']
+    (card_id, position) [name: 'idx_task_lists_card_position']
+  }
+
+  Note: 'Named checklists inside a card.'
+}
+
+Table tasks {
+  id uuid [pk, note: 'Client-generated UUID']
+  board_id uuid [not null, ref: > boards.id]
+  task_list_id uuid [not null]
+  assignee_user_id uuid [null, ref: > users.id]
+  linked_card_id uuid [null, note: 'Optional same-board card link when checklist item is promoted']
+  name text [not null]
+  is_completed boolean [not null, default: false]
+  position double [not null, default: 65536]
+
+  placement_hlc bigint [not null]
+  placement_actor_id text [not null]
+  name_hlc bigint [not null]
+  name_actor_id text [not null]
+  completed_hlc bigint [not null]
+  completed_actor_id text [not null]
+  assignee_hlc bigint [not null]
+  assignee_actor_id text [not null]
+
+  ~timestamps
+  ~soft_delete
+
+  indexes {
+    (task_list_id, position) [name: 'idx_tasks_task_list_position']
+    assignee_user_id [name: 'idx_tasks_assignee_user_id']
+    linked_card_id [name: 'idx_tasks_linked_card_id']
+  }
+
+  Note: 'Checklist items with independent per-field HLC LWW for completion, name, assignee, and position.'
+}
+
+Table comments {
+  id uuid [pk, note: 'Client-generated UUID']
+  board_id uuid [not null, ref: > boards.id]
+  card_id uuid [not null]
+  author_user_id uuid [not null, ref: > users.id]
+  body text [not null]
+
+  body_hlc bigint [not null]
+  body_actor_id text [not null]
+
+  ~timestamps
+  ~soft_delete
+
+  indexes {
+    (card_id, created_at) [name: 'idx_comments_card_created_at']
+    author_user_id [name: 'idx_comments_author_user_id']
+  }
+
+  Note: 'Offline-capable card comments. Author-only edits; author or board owner can soft-delete.'
+}
+
+// ---------------------------------------------------------------------------
+// Notifications (Online REST + Multiplexed User WS Push)
+// ---------------------------------------------------------------------------
+
+Table notifications {
+  id uuid [pk, default: `gen_random_uuid()`]
+  user_id uuid [not null, ref: > users.id]
+  actor_user_id uuid [null, ref: > users.id]
+  board_id uuid [not null, ref: > boards.id]
+  card_id uuid [null, ref: > cards.id]
+  type notification_type [not null]
+  payload jsonb [not null, default: `'{}'`]
+  is_read boolean [not null, default: false]
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (user_id, is_read, created_at) [name: 'idx_notifications_user_unread']
+    board_id [name: 'idx_notifications_board_id']
+  }
+
+  Note: 'In-app notification inbox delivered live over the user-scoped multiplexed WebSocket.'
+}
+
+// ---------------------------------------------------------------------------
+// Offline-First Sync Backbone
+// ---------------------------------------------------------------------------
+
+Table processed_ops {
+  board_id uuid [not null, ref: > boards.id]
+  op_id uuid [not null]
+  actor_user_id uuid [not null, ref: > users.id]
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (board_id, op_id) [pk]
+    created_at [name: 'idx_processed_ops_created_at']
+  }
+
+  Note: 'Board-scoped idempotency ledger; background GC prunes entries older than 48h.'
+}
+
+Table board_events {
+  board_id uuid [not null, ref: > boards.id]
+  seq bigint [not null, note: 'Contiguous per-board sequence allocated from boards.last_seq inside tx']
+  type board_event_type [not null]
+  payload jsonb [not null]
+  actor_user_id uuid [null, ref: > users.id]
+  client_id text [not null, note: 'Tab/device UUID so multi-tab actions by one user remain distinguishable']
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (board_id, seq) [pk]
+    created_at [name: 'idx_board_events_created_at']
+  }
+
+  Note: 'Append-only per-board sync log (30-day retention). pg_notify sends only {boardId, seq}.'
+}
+
+// ---------------------------------------------------------------------------
+// Composite Foreign Keys (Database-Enforced Board Isolation)
+// ---------------------------------------------------------------------------
+
+Ref fk_cards_list_board: cards.(list_id, board_id) > lists.(id, board_id) [delete: cascade]
+Ref fk_cards_prev_list: cards.prev_list_id > lists.id [delete: set null]
+Ref fk_card_labels_card_board: card_labels.(card_id, board_id) > cards.(id, board_id) [delete: cascade]
+Ref fk_card_labels_label_board: card_labels.(label_id, board_id) > labels.(id, board_id) [delete: cascade]
+Ref fk_card_assignees_card_board: card_assignees.(card_id, board_id) > cards.(id, board_id) [delete: cascade]
+Ref fk_task_lists_card_board: task_lists.(card_id, board_id) > cards.(id, board_id) [delete: cascade]
+Ref fk_tasks_task_list_board: tasks.(task_list_id, board_id) > task_lists.(id, board_id) [delete: cascade]
+Ref fk_tasks_linked_card_board: tasks.(linked_card_id, board_id) > cards.(id, board_id) [delete: set null]
+Ref fk_comments_card_board: comments.(card_id, board_id) > cards.(id, board_id) [delete: cascade]
+
+// ---------------------------------------------------------------------------
+// Deferred Extensions Note
+// ---------------------------------------------------------------------------
+
+Note deferred_v2_extensions {
+  '''
+    # Intentionally Deferred from v1
+    - identity_providers (OIDC/OAuth SSO) — clean drop-in table referencing users.id when SSO is needed
+    - File attachments / S3 pre-signed blobs
+    - Rich-text CRDT (Yjs) for collaborative card descriptions
+    - Redis / NATS broker (Postgres LISTEN/NOTIFY wake-ups scale cleanly first)
+  '''
+}
+
+// ---------------------------------------------------------------------------
+// Table Groups (for ERD visualization)
+// ---------------------------------------------------------------------------
+
+TableGroup identity_and_auth [color: #3B82F6] {
+  users
+  user_preferences
+  user_sessions
+  auth_tokens
+}
+
+TableGroup projects_and_access [color: #8B5CF6] {
+  projects
+  project_members
+  boards
+  board_members
+}
+
+TableGroup core_kanban [color: #10B981] {
+  lists
+  cards
+}
+
+TableGroup card_collaboration [color: #F59E0B] {
+  labels
+  card_labels
+  card_assignees
+  task_lists
+  tasks
+  comments
+}
+
+TableGroup notifications_group [color: #EC4899] {
+  notifications
+}
+
+TableGroup sync_engine [color: #EF4444] {
+  processed_ops
+  board_events
+}

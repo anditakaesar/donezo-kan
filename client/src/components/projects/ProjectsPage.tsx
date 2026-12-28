@@ -1,0 +1,491 @@
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Plus, Search, Settings, Trash2, Users } from 'lucide-react';
+import { ApiError, defaultApiClient } from '../../api/client';
+import type { ProjectSummary } from '../../types/auth';
+import { getProjectAccent } from '../../ui/presets';
+import { buildBoardUrl, navigate } from '../../ui/router';
+import { Avatar, Modal } from '../ui/Primitives';
+
+type SortOption = 'updated' | 'name';
+
+function ProjectRoleBadge({ role }: { role?: string | null }) {
+  if (!role) {
+    return (
+      <span className="h-6 inline-flex items-center bg-slate-700/80 border border-slate-600 px-2 text-[11px] font-medium text-slate-200">
+        Board Member
+      </span>
+    );
+  }
+  const style =
+    role === 'owner'
+      ? 'bg-emerald-100 border-emerald-300 text-emerald-900'
+      : role === 'admin'
+        ? 'bg-violet-100 border-violet-300 text-violet-900'
+        : 'bg-blue-100 border-blue-300 text-blue-900';
+  const label = role.charAt(0).toUpperCase() + role.slice(1);
+  return (
+    <span className={`h-6 inline-flex items-center border px-2 text-[11px] font-semibold ${style}`}>
+      {label}
+    </span>
+  );
+}
+
+export function ProjectsPage({
+  onOpenProjectMembers,
+}: {
+  onOpenProjectMembers: (project: ProjectSummary) => void;
+}) {
+  const [projects, setProjects] = useState<ProjectSummary[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
+  const [sortBy, setSortBy] = useState<SortOption>('updated');
+  const [openingProjectId, setOpeningProjectId] = useState<string | null>(null);
+
+  // Create / Edit Project Modal
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingProject, setEditingProject] = useState<ProjectSummary | null>(null);
+  const [formName, setFormName] = useState('');
+  const [formDesc, setFormDesc] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  // First-board quick creation when clicking a project that has 0 boards
+  const [emptyProjectPrompt, setEmptyProjectPrompt] = useState<ProjectSummary | null>(null);
+  const [firstBoardName, setFirstBoardName] = useState('');
+  const [creatingFirstBoard, setCreatingFirstBoard] = useState(false);
+
+  async function loadProjects() {
+    setLoading(true);
+    setError(null);
+    try {
+      const { projects: list } = await defaultApiClient.listProjects();
+      setProjects(list);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to load projects.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void loadProjects();
+  }, []);
+
+  function openCreateModal() {
+    setEditingProject(null);
+    setFormName('');
+    setFormDesc('');
+    setFormError(null);
+    setModalOpen(true);
+  }
+
+  function openEditModal(project: ProjectSummary) {
+    setEditingProject(project);
+    setFormName(project.name);
+    setFormDesc(project.description ?? '');
+    setFormError(null);
+    setModalOpen(true);
+  }
+
+  async function handleSaveProject(e: FormEvent) {
+    e.preventDefault();
+    setFormError(null);
+    setSaving(true);
+    try {
+      const descValue = formDesc.trim() || null;
+      if (editingProject) {
+        const { project: updated } = await defaultApiClient.updateProject(editingProject.id, {
+          name: formName,
+          description: descValue,
+        });
+        setProjects((prev) =>
+          prev.map((p) => (p.id === updated.id ? { ...p, ...updated } : p)),
+        );
+      } else {
+        const { project: created } = await defaultApiClient.createProject({
+          name: formName,
+          description: descValue,
+        });
+        setProjects((prev) => [
+          ...prev,
+          { ...created, boardCount: 0, memberCount: 1 },
+        ]);
+      }
+      setModalOpen(false);
+    } catch (err) {
+      setFormError(err instanceof ApiError ? err.message : 'Failed to save project.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleDeleteProject() {
+    if (!editingProject) return;
+    if (!window.confirm(`Delete project "${editingProject.name}" and all its boards?`)) {
+      return;
+    }
+    setSaving(true);
+    setFormError(null);
+    try {
+      await defaultApiClient.deleteProject(editingProject.id);
+      setProjects((prev) => prev.filter((p) => p.id !== editingProject.id));
+      setModalOpen(false);
+    } catch (err) {
+      setFormError(err instanceof ApiError ? err.message : 'Failed to delete project.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleOpenProject(project: ProjectSummary) {
+    setOpeningProjectId(project.id);
+    setError(null);
+    try {
+      const { boards } = await defaultApiClient.listBoards(project.id);
+      if (boards.length > 0) {
+        navigate(buildBoardUrl(project.id, boards[0].id));
+        return;
+      }
+      if (project.role === 'owner' || project.role === 'admin') {
+        setEmptyProjectPrompt(project);
+        setFirstBoardName('Main Board');
+      } else {
+        setError(`"${project.name}" has no boards assigned to you yet.`);
+      }
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to open project boards.');
+    } finally {
+      setOpeningProjectId(null);
+    }
+  }
+
+  async function handleCreateFirstBoard(e: FormEvent) {
+    e.preventDefault();
+    if (!emptyProjectPrompt) return;
+    setCreatingFirstBoard(true);
+    try {
+      const { board } = await defaultApiClient.createBoard(emptyProjectPrompt.id, firstBoardName);
+      setEmptyProjectPrompt(null);
+      navigate(buildBoardUrl(emptyProjectPrompt.id, board.id));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to create board.');
+    } finally {
+      setCreatingFirstBoard(false);
+    }
+  }
+
+  const visibleProjects = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const filtered = q
+      ? projects.filter(
+          (p) =>
+            p.name.toLowerCase().includes(q) ||
+            (p.description ?? '').toLowerCase().includes(q),
+        )
+      : projects;
+
+    return [...filtered].sort((a, b) => {
+      if (sortBy === 'name') {
+        return a.name.localeCompare(b.name);
+      }
+      return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+    });
+  }, [projects, search, sortBy]);
+
+  return (
+    <div className="min-h-[calc(100vh-52px)] bg-bg-projects px-4 sm:px-8 py-8">
+      <div className="max-w-6xl mx-auto">
+        <div className="flex flex-wrap items-baseline gap-3">
+          <h1 className="text-2xl font-bold text-text-inverse">Projects</h1>
+          <span className="text-xs text-text-inverse-muted">
+            {projects.length} active {projects.length === 1 ? 'workspace' : 'workspaces'}
+          </span>
+        </div>
+
+        {/* Search + Sort + New Project — all locked to exact h-9 */}
+        <div className="mt-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="relative w-full sm:w-80">
+            <Search className="h-4 w-4 text-text-inverse-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search projects..."
+              className="w-full h-9 border border-bg-tile-border bg-bg-tile pl-9 pr-3 text-xs text-text-inverse placeholder:text-text-inverse-muted focus:border-brand-accent focus:outline-none shadow-block-xs"
+            />
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            <select
+              aria-label="Sort projects"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as SortOption)}
+              className="h-9 border border-bg-tile-border bg-bg-tile px-3 text-xs text-text-inverse focus:border-brand-accent focus:outline-none cursor-pointer shadow-block-xs"
+            >
+              <option value="updated">Recently updated</option>
+              <option value="name">Name (A–Z)</option>
+            </select>
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="h-9 inline-flex items-center justify-center gap-1.5 bg-brand-primary border border-brand-primary-hover px-4 text-xs font-medium text-white hover:bg-brand-primary-hover transition-colors cursor-pointer shrink-0 shadow-block-sm"
+            >
+              <Plus className="h-4 w-4" />
+              New project
+            </button>
+          </div>
+        </div>
+
+        {error && (
+          <div className="mt-4 border border-red-400/40 bg-red-950/60 px-4 py-3 text-xs text-red-100 shadow-block-xs">
+            {error}
+          </div>
+        )}
+
+        {/* Projects Grid */}
+        {loading ? (
+          <div className="mt-8 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+            {[1, 2, 3].map((i) => (
+              <div
+                key={i}
+                className="h-48 border border-bg-tile-border bg-bg-tile/60 animate-pulse shadow-block-sm"
+              />
+            ))}
+          </div>
+        ) : (
+          <div className="mt-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+            {visibleProjects.map((project) => {
+              const accent = getProjectAccent(project.id);
+              const canManage = project.role === 'owner' || project.role === 'admin';
+              const previews = project.memberPreview ?? [];
+              const extraMembers = Math.max(0, (project.memberCount ?? previews.length) - previews.length);
+              const boardCount = project.boardCount ?? 0;
+
+              return (
+                <div
+                  key={project.id}
+                  onClick={() => void handleOpenProject(project)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      void handleOpenProject(project);
+                    }
+                  }}
+                  className="group relative flex flex-col justify-between border border-bg-tile-border bg-bg-tile overflow-hidden hover:border-slate-500 transition-all cursor-pointer shadow-block-sm hover:shadow-block-md min-h-[188px]"
+                >
+                  <div className="h-1 w-full" style={{ backgroundColor: accent }} />
+                  <div className="p-5 flex-1 flex flex-col justify-between">
+                    <div>
+                      <div className="flex items-start justify-between gap-2">
+                        <h2 className="text-[17px] font-semibold text-text-inverse group-hover:text-white truncate">
+                          {project.name}
+                        </h2>
+                        {canManage && (
+                          <button
+                            type="button"
+                            aria-label={`Settings for ${project.name}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openEditModal(project);
+                            }}
+                            className="h-8 w-8 inline-flex items-center justify-center border border-bg-tile-border bg-white/5 text-text-inverse-muted hover:text-white hover:bg-white/10 cursor-pointer shrink-0 shadow-block-xs"
+                          >
+                            <Settings className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                      <p className="mt-2 text-xs leading-relaxed text-text-inverse-muted line-clamp-2 min-h-[36px]">
+                        {project.description || 'No project description yet.'}
+                      </p>
+                    </div>
+
+                    <div className="mt-4 pt-3.5 border-t border-white/10 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="h-6 inline-flex items-center bg-teal-950/80 border border-teal-500/35 px-2 text-[11px] font-medium text-teal-200">
+                          {openingProjectId === project.id
+                            ? 'Opening...'
+                            : `${boardCount} ${boardCount === 1 ? 'board' : 'boards'}`}
+                        </span>
+                        <ProjectRoleBadge role={project.role} />
+                      </div>
+
+                      {previews.length > 0 && (
+                        <div className="flex items-center gap-1">
+                          {previews.slice(0, 3).map((m) => (
+                            <Avatar key={m.userId} name={m.name} seed={m.userId} size="xs" />
+                          ))}
+                          {extraMembers > 0 && (
+                            <span className="h-5 min-w-5 px-1 inline-flex items-center justify-center bg-white text-[9px] font-bold text-slate-800 shadow-block-xs">
+                              +{extraMembers}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+
+            {/* Create project dashed card */}
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="flex flex-col items-center justify-center gap-2.5 border border-dashed border-bg-tile-border bg-bg-tile/30 hover:bg-bg-tile/70 hover:border-slate-500 text-text-inverse-muted hover:text-white transition-all cursor-pointer min-h-[188px] shadow-block-xs"
+            >
+              <span className="h-9 w-9 border border-bg-tile-border flex items-center justify-center">
+                <Plus className="h-4 w-4" />
+              </span>
+              <span className="text-xs font-medium">Create project</span>
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Create / Edit Project Modal */}
+      <Modal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        title={editingProject ? 'Project Settings' : 'Create Project'}
+        maxWidthClass="max-w-[460px]"
+      >
+        <form onSubmit={handleSaveProject} className="p-5 space-y-4">
+          {formError && (
+            <div className="border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+              {formError}
+            </div>
+          )}
+
+          <div>
+            <label htmlFor="proj-name" className="block text-xs font-medium text-text-secondary mb-1">
+              Project name
+            </label>
+            <input
+              id="proj-name"
+              type="text"
+              value={formName}
+              onChange={(e) => setFormName(e.target.value)}
+              placeholder="e.g. Product Engineering"
+              required
+              autoFocus
+              className="w-full h-9 border border-border-light bg-white px-3 text-sm text-text-primary focus:border-brand-action focus:outline-none focus:ring-2 focus:ring-brand-action/20 shadow-block-xs"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="proj-desc" className="block text-xs font-medium text-text-secondary mb-1">
+              Description (optional)
+            </label>
+            <textarea
+              id="proj-desc"
+              rows={3}
+              value={formDesc}
+              onChange={(e) => setFormDesc(e.target.value)}
+              placeholder="What boards or workflows live in this workspace?"
+              className="w-full border border-border-light bg-white px-3 py-2 text-sm text-text-primary focus:border-brand-action focus:outline-none focus:ring-2 focus:ring-brand-action/20 shadow-block-xs"
+            />
+          </div>
+
+          {editingProject && (
+            <div className="flex items-center justify-between gap-3 bg-surface-subtle border border-border-light px-3.5 py-2.5">
+              <div className="text-xs text-text-secondary">
+                Manage who can access boards in this project.
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = editingProject;
+                  setModalOpen(false);
+                  onOpenProjectMembers(target);
+                }}
+                className="h-8 inline-flex items-center justify-center gap-1.5 border border-border-light bg-white px-3 text-xs font-medium text-text-primary hover:bg-surface-hover cursor-pointer shrink-0 shadow-block-xs"
+              >
+                <Users className="h-3.5 w-3.5" /> Members
+              </button>
+            </div>
+          )}
+
+          <div className="flex items-center justify-between pt-3 border-t border-border-light">
+            {editingProject && editingProject.role === 'owner' ? (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void handleDeleteProject()}
+                className="h-9 inline-flex items-center justify-center gap-1.5 border border-red-200 bg-red-50/70 px-3 text-xs font-medium text-status-danger hover:bg-red-100 cursor-pointer"
+              >
+                <Trash2 className="h-3.5 w-3.5" /> Delete project
+              </button>
+            ) : (
+              <span />
+            )}
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setModalOpen(false)}
+                className="h-9 inline-flex items-center justify-center border border-border-light bg-surface-subtle px-4 text-xs font-medium text-text-secondary hover:bg-surface-hover hover:text-text-primary cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="h-9 inline-flex items-center justify-center bg-brand-primary border border-brand-primary-hover px-4 text-xs font-medium text-white hover:bg-brand-primary-hover disabled:opacity-60 cursor-pointer shadow-block-xs"
+              >
+                {saving ? 'Saving...' : editingProject ? 'Save changes' : 'Create project'}
+              </button>
+            </div>
+          </div>
+        </form>
+      </Modal>
+
+      {/* First-board creation modal when a new project has 0 boards */}
+      <Modal
+        open={emptyProjectPrompt !== null}
+        onClose={() => setEmptyProjectPrompt(null)}
+        title={`Create first board in ${emptyProjectPrompt?.name ?? ''}`}
+        maxWidthClass="max-w-[400px]"
+      >
+        <form onSubmit={handleCreateFirstBoard} className="p-5 space-y-4">
+          <p className="text-xs text-text-secondary">
+            This project does not have any boards yet. Create your first Kanban board to get started.
+          </p>
+          <div>
+            <label htmlFor="first-board-name" className="block text-xs font-medium text-text-secondary mb-1">
+              Board name
+            </label>
+            <input
+              id="first-board-name"
+              type="text"
+              value={firstBoardName}
+              onChange={(e) => setFirstBoardName(e.target.value)}
+              placeholder="e.g. Q1 Roadmap"
+              required
+              autoFocus
+              className="w-full h-9 border border-border-light bg-white px-3 text-sm text-text-primary focus:border-brand-action focus:outline-none focus:ring-2 focus:ring-brand-action/20 shadow-block-xs"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setEmptyProjectPrompt(null)}
+              className="h-9 inline-flex items-center justify-center border border-border-light bg-surface-subtle px-4 text-xs font-medium text-text-secondary hover:bg-surface-hover hover:text-text-primary cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={creatingFirstBoard}
+              className="h-9 inline-flex items-center justify-center bg-brand-primary border border-brand-primary-hover px-4 text-xs font-medium text-white hover:bg-brand-primary-hover disabled:opacity-60 cursor-pointer shadow-block-xs"
+            >
+              {creatingFirstBoard ? 'Creating...' : 'Create board'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+}

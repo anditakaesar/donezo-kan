@@ -1,0 +1,163 @@
+@import "tailwindcss";
+
+@theme {
+  /* Dark Workspace Chrome */
+  --color-bg-projects: #1B2025;
+  --color-bg-board: #163A36;
+  --color-bg-topbar-board: #102A27;
+  --color-bg-topbar-app: #14181C;
+  --color-bg-tabbar: #13322E;
+  --color-bg-tab-active: #1D4A45;
+  --color-bg-tile: #22282F;
+  --color-bg-tile-border: #303943;
+
+  /* Light Surfaces & Text */
+  --color-surface-page: #F8FAFC;
+  --color-surface-modal: #FFFFFF;
+  --color-surface-subtle: #F4F6F8;
+  --color-surface-hover: #EAEFF4;
+  --color-border-light: #DCE2E8;
+  --color-text-primary: #172B4D;
+  --color-text-secondary: #5E6C84;
+  --color-text-muted: #8993A4;
+  --color-text-inverse: #F1F5F9;
+  --color-text-inverse-muted: #94A3B8;
+
+  /* Brand & Semantic Status */
+  --color-brand-primary: #1E7F74;
+  --color-brand-primary-hover: #17665D;
+  --color-brand-accent: #4FD1C5;
+  --color-brand-action: #2563EB;
+  --color-status-synced: #22C55E;
+  --color-status-syncing: #3B82F6;
+  --color-status-offline: #F59E0B;
+  --color-status-danger: #DC2626;
+
+  /* List Presets (lists.color) */
+  --color-list-neutral: #E5E8EC;
+  --color-list-warm-stone: #DEDDD7;
+  --color-list-soft-rose: #F5C6D4;
+  --color-list-soft-sage: #DBE7B5;
+  --color-list-soft-sky: #CDE3F5;
+  --color-list-soft-amber: #F6E3B4;
+
+  /* Subtle Blocky Elevation Shadows */
+  --shadow-block-xs: 0 1px 2px rgba(15, 23, 42, 0.14), 1px 1px 0 rgba(15, 23, 42, 0.08);
+  --shadow-block-sm: 0 2px 5px rgba(15, 23, 42, 0.16), 2px 2px 0 rgba(15, 23, 42, 0.10);
+  --shadow-block-md: 0 4px 10px rgba(15, 23, 42, 0.22), 2px 2px 0 rgba(15, 23, 42, 0.14);
+  --shadow-block-lg: 0 10px 24px rgba(15, 23, 42, 0.30), 3px 3px 0 rgba(15, 23, 42, 0.18);
+
+  /* Offline-safe local typography */
+  --font-sans: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    font-family: var(--font-sans);
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    border-radius: 0;
+  }
+}
+
+/* Sharp blocky scrollbars for horizontal Kanban canvas */
+.board-scroll::-webkit-scrollbar {
+  height: 10px;
+  width: 8px;
+}
+
+.board-scroll::-webkit-scrollbar-track {
+  background: rgba(0, 0, 0, 0.18);
+}
+
+.board-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.24);
+}
+
+.board-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.36);
+}
+
+/* Markdown rendered content styling */
+.md-prose {
+  color: var(--color-text-primary);
+  font-size: 0.875rem;
+  line-height: 1.55;
+  word-break: break-word;
+}
+.md-prose p + p {
+  margin-top: 0.5rem;
+}
+.md-prose h1,
+.md-prose h2,
+.md-prose h3 {
+  font-weight: 600;
+  color: var(--color-text-primary);
+  margin-top: 0.75rem;
+  margin-bottom: 0.25rem;
+}
+.md-prose h1 {
+  font-size: 1.125rem;
+}
+.md-prose h2 {
+  font-size: 1rem;
+}
+.md-prose h3 {
+  font-size: 0.9375rem;
+}
+.md-prose ul {
+  list-style-type: disc;
+  padding-left: 1.25rem;
+  margin: 0.375rem 0;
+}
+.md-prose ol {
+  list-style-type: decimal;
+  padding-left: 1.25rem;
+  margin: 0.375rem 0;
+}
+.md-prose li + li {
+  margin-top: 0.15rem;
+}
+.md-prose code {
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  background: #E8EEF3;
+  padding: 0.1rem 0.32rem;
+}
+.md-prose pre {
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  background: #1B2025;
+  color: #F1F5F9;
+  padding: 0.625rem 0.75rem;
+  overflow-x: auto;
+  margin: 0.5rem 0;
+  box-shadow: var(--shadow-block-xs);
+}
+.md-prose pre code {
+  background: transparent;
+  padding: 0;
+  color: inherit;
+}
+.md-prose blockquote {
+  border-left: 3px solid #CBD5E1;
+  padding-left: 0.75rem;
+  color: var(--color-text-secondary);
+  margin: 0.5rem 0;
+}
+.md-prose a {
+  color: #2563EB;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.md-prose a:hover {
+  color: #1D4ED8;
+}
