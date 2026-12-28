@@ -200,7 +200,7 @@ STORAGE_LOCAL_DIR=/var/lib/donezo-kanban/attachments \
 ```
 Manual container builds are supported via [deploy/Dockerfile](deploy/Dockerfile):
 ```bash
-docker build -f deploy/Dockerfile --build-arg VERSION=v0.1.0 -t donezo-kanban:v0.1.0 .
+docker build -f deploy/Dockerfile --build-arg VERSION=v0.1.1 -t donezo-kanban:v0.1.1 .
 ```
 
 ### 4. Health Checks & Monitoring

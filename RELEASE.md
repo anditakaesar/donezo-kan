@@ -1,5 +1,20 @@
 # Release Notes
 
+## v0.1.1 (2026-12-28)
+
+Production container deployment, automated GHCR image releases, and runtime healthcheck hardening.
+
+### Changes
+- **Tag-Triggered GHCR Container Workflow (`.github/workflows/release-image.yml`)**: Pushing a `v*` tag (or running `workflow_dispatch`) validates `VERSION` and `client/package.json` consistency, runs Go `vet`/unit tests and client Vitest/build checks, and builds & pushes `linux/amd64` images to `ghcr.io/<owner>/<repo>:<tag>` (plus `:latest` for stable releases) with the release version baked into both the Go binary and the `/account` UI.
+- **Zero-Dependency `kanban-server healthcheck` Subcommand**: Added a lightweight `healthcheck` CLI probe (`--path` default `/readyz`, `--timeout` default `3s`) so container healthchecks work without `curl`, `wget`, or a shell in the runtime image.
+- **Production Docker Compose & Traefik Setup (`deploy/docker-compose.yml`, `deploy/.env.prod.example`)**:
+  - Dedicated `migrate` init container (`depends_on: condition: service_completed_successfully`).
+  - Hardened runtime (`user: 1000:1000`, `cap_drop: [ALL]`, `no-new-privileges:true`, `/app/kanban-server healthcheck`).
+  - External `proxy` + DB/S3 networks with explicit `traefik.docker.network=proxy`, `crowdsec@file`, `cloudflare` TLS certresolver, HSTS, `27 MiB` upload cap (`28311552` bytes) on HTTP routes, and a dedicated `/ws` Traefik router without `buffering` so WebSocket upgrades succeed cleanly.
+- **Docker Build Hardening (`.dockerignore`, `deploy/Dockerfile`)**: Excluded local dev artifacts and `.env*` files from build contexts, added OCI image labels, `0755` binary/app permissions, and built-in `HEALTHCHECK`.
+
+---
+
 ## v0.1.0 (2026-12-28)
 
 Initial release of **Donezo Kanban** — a self-hosted, multi-user, offline-first Kanban web application compiled into a single Go binary (embedded Vite/React SPA + REST API + multiplexed WebSockets) backed by PostgreSQL 18.
