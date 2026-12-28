@@ -70,6 +70,11 @@ func NewMemberInviteLimiter() *TokenBucketLimiter {
 	return NewTokenBucketLimiter(20, 20.0/60.0, 15*time.Minute)
 }
 
+// NewAttachmentUploadLimiter creates the 20 uploads/minute (burst 10) per caller userId limiter.
+func NewAttachmentUploadLimiter() *TokenBucketLimiter {
+	return NewTokenBucketLimiter(10, 20.0/60.0, 15*time.Minute)
+}
+
 // Allow consumes one token for key if available and returns true; otherwise returns false.
 func (l *TokenBucketLimiter) Allow(key string) bool {
 	l.mu.Lock()

@@ -181,6 +181,18 @@ describe('formatCardActivity', () => {
         formatCardActivity(makeActivity('COMMENT_DELETED', { commentId: 'c1' })).segments,
       ),
     ).toBe('deleted a comment');
+
+    const attAdded = formatCardActivity(
+      makeActivity('ATTACHMENT_ADDED', { filename: 'spec.pdf', sizeBytes: 1024 }),
+    );
+    expect(attAdded.icon).toBe('attachment');
+    expect(activitySegmentsToText(attAdded.segments)).toBe('attached spec.pdf');
+
+    const attDeleted = formatCardActivity(
+      makeActivity('ATTACHMENT_DELETED', { filename: 'spec.pdf' }),
+    );
+    expect(attDeleted.icon).toBe('attachment');
+    expect(activitySegmentsToText(attDeleted.segments)).toBe('removed attachment spec.pdf');
   });
 
   it('handles missing or malformed payloads gracefully', () => {

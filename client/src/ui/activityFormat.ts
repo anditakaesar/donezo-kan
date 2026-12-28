@@ -15,7 +15,8 @@ export type ActivityIconKind =
   | 'date'
   | 'assignee'
   | 'label'
-  | 'checklist';
+  | 'checklist'
+  | 'attachment';
 
 export interface FormattedActivity {
   icon: ActivityIconKind;
@@ -403,6 +404,28 @@ export function formatCardActivity(activity: CardActivityEntity): FormattedActiv
         icon: 'comment',
         segments: [{ kind: 'text', text: 'deleted a comment' }],
       };
+
+    case 'ATTACHMENT_ADDED': {
+      const filename = readString(p, 'filename') || 'a file';
+      return {
+        icon: 'attachment',
+        segments: [
+          { kind: 'text', text: 'attached ' },
+          { kind: 'strong', text: filename },
+        ],
+      };
+    }
+
+    case 'ATTACHMENT_DELETED': {
+      const filename = readString(p, 'filename') || 'a file';
+      return {
+        icon: 'attachment',
+        segments: [
+          { kind: 'text', text: 'removed attachment ' },
+          { kind: 'strong', text: filename },
+        ],
+      };
+    }
 
     default:
       return {

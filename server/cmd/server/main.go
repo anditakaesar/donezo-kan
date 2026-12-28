@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"donezo-kanban/server/internal/api"
+	"donezo-kanban/server/internal/attachments"
 	"donezo-kanban/server/internal/auth"
 	"donezo-kanban/server/internal/config"
 	"donezo-kanban/server/internal/db"
@@ -22,6 +23,7 @@ import (
 	"donezo-kanban/server/internal/notifications"
 	"donezo-kanban/server/internal/projects"
 	"donezo-kanban/server/internal/realtime"
+	"donezo-kanban/server/internal/storage"
 	"donezo-kanban/server/internal/sync"
 	"donezo-kanban/server/internal/web"
 )
@@ -71,15 +73,27 @@ func main() {
 	}
 
 	metricsReg := metrics.NewRegistry()
+	blobStore, err := storage.NewFromConfig(cfg)
+	if err != nil {
+		logger.Error("failed to initialize attachment storage", "backend", cfg.StorageBackend, "error", err)
+		os.Exit(1)
+	}
+	logger.Info("attachment storage initialized", "backend", blobStore.Backend())
+
 	projectsSvc := projects.NewService(pool)
 	syncSvc := sync.NewService(pool, metricsReg)
+	attachmentsSvc := attachments.NewService(pool, blobStore, attachments.Config{
+		MaxFileSizeBytes:      cfg.AttachmentMaxBytes,
+		MaxAttachmentsPerCard: cfg.AttachmentMaxPerCard,
+		S3PresignTTL:          cfg.S3PresignTTL,
+	}, logger)
 	notifSvc := notifications.NewService(pool)
 
 	hub := realtime.NewHub(logger, metricsReg)
 	listener := realtime.NewListener(cfg.DatabaseURL, pool, hub, notifSvc, logger)
 	go listener.Start(ctx)
 
-	gcWorker := gc.NewWorker(pool, logger, metricsReg)
+	gcWorker := gc.NewWorker(pool, logger, metricsReg).WithBlobStore(blobStore)
 	go gcWorker.Start(ctx)
 
 	dueSoonScanner := notifications.NewDueSoonScanner(pool, logger)
@@ -93,6 +107,7 @@ func main() {
 		AuthService:          authSvc,
 		ProjectsService:      projectsSvc,
 		SyncService:          syncSvc,
+		AttachmentsService:   attachmentsSvc,
 		NotificationsService: notifSvc,
 		WSHandler:            wsHandler,
 		SPAHandler:           web.SPAHandler(),

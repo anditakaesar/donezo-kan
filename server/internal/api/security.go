@@ -16,8 +16,9 @@ import (
 )
 
 const (
-	DefaultMaxBodyBytes int64 = 64 * 1024  // 64 KB for standard REST endpoints
-	OpsMaxBodyBytes     int64 = 128 * 1024 // 128 KB for board sync /ops
+	DefaultMaxBodyBytes         int64 = 64 * 1024        // 64 KB for standard REST endpoints
+	OpsMaxBodyBytes             int64 = 128 * 1024       // 128 KB for board sync /ops
+	AttachmentMultipartOverhead int64 = 2 * 1024 * 1024  // 2 MiB framing overhead above MaxFileSizeBytes
 )
 
 type requestIDKey struct{}
@@ -32,11 +33,19 @@ func RequestIDFromContext(ctx context.Context) string {
 
 // SecurityHeadersMiddleware attaches defense-in-depth HTTP security headers.
 // Auth routes receive Referrer-Policy: no-referrer so single-use tokens in query strings never leak.
-func SecurityHeadersMiddleware(httpsEnabled bool) func(http.Handler) http.Handler {
-	csp := "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' wss:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
-	if !httpsEnabled {
-		csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+// Optional extraImgSrcOrigins appends browser-facing S3 origins to img-src for presigned image previews.
+func SecurityHeadersMiddleware(httpsEnabled bool, extraImgSrcOrigins ...string) func(http.Handler) http.Handler {
+	imgSrc := "'self' data:"
+	for _, origin := range extraImgSrcOrigins {
+		if trimmed := strings.TrimSpace(origin); trimmed != "" {
+			imgSrc += " " + trimmed
+		}
 	}
+	connectSrc := "'self' wss:"
+	if !httpsEnabled {
+		connectSrc = "'self' ws: wss:"
+	}
+	csp := "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src " + imgSrc + "; connect-src " + connectSrc + "; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -67,13 +76,34 @@ func isSensitiveTokenPath(path string) bool {
 // WriteDeadlineMiddleware applies a per-request write deadline via http.ResponseController
 // for REST API routes without imposing server-wide WriteTimeout on long-lived WebSockets.
 func WriteDeadlineMiddleware(timeout time.Duration) func(http.Handler) http.Handler {
+	return routeAwareWriteDeadlineMiddleware(timeout, 2*time.Minute)
+}
+
+func routeAwareWriteDeadlineMiddleware(defaultTimeout, attachmentTimeout time.Duration) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			d := defaultTimeout
+			if isAttachmentUploadPath(r) || isAttachmentDownloadPath(r) {
+				d = attachmentTimeout
+			}
 			rc := http.NewResponseController(w)
-			_ = rc.SetWriteDeadline(time.Now().Add(timeout))
+			_ = rc.SetWriteDeadline(time.Now().Add(d))
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+func isAttachmentUploadPath(r *http.Request) bool {
+	return r.Method == http.MethodPost &&
+		strings.HasPrefix(r.URL.Path, "/api/boards/") &&
+		strings.HasSuffix(r.URL.Path, "/attachments")
+}
+
+func isAttachmentDownloadPath(r *http.Request) bool {
+	return r.Method == http.MethodGet &&
+		strings.HasPrefix(r.URL.Path, "/api/boards/") &&
+		strings.Contains(r.URL.Path, "/attachments/") &&
+		strings.HasSuffix(r.URL.Path, "/download")
 }
 
 // MaxBodyBytesMiddleware wraps r.Body with http.MaxBytesReader.
@@ -88,13 +118,15 @@ func MaxBodyBytesMiddleware(limit int64) func(http.Handler) http.Handler {
 	}
 }
 
-func routeAwareBodyLimitMiddleware(defaultLimit, opsLimit int64) func(http.Handler) http.Handler {
+func routeAwareBodyLimitMiddleware(defaultLimit, opsLimit, attachmentUploadLimit int64) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Body != nil {
 				limit := defaultLimit
 				if r.Method == http.MethodPost && len(r.URL.Path) > 4 && r.URL.Path[len(r.URL.Path)-4:] == "/ops" {
 					limit = opsLimit
+				} else if attachmentUploadLimit > 0 && isAttachmentUploadPath(r) {
+					limit = attachmentUploadLimit
 				}
 				r.Body = http.MaxBytesReader(w, r.Body, limit)
 			}

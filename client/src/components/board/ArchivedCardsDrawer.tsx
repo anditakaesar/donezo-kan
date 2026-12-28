@@ -30,6 +30,7 @@ import {
   isLightHex,
 } from '../../ui/presets';
 import { Avatar } from '../ui/Primitives';
+import { CardAttachmentsSection } from './CardAttachmentsSection';
 
 type EnqueueFn = <T extends MutableOpType>(type: T, payload: OpPayloadMap[T]) => Promise<unknown>;
 
@@ -453,6 +454,16 @@ export function ArchivedCardsDrawer({
                     })}
                   </section>
                 )}
+
+                {/* Attachments (Read-Only) */}
+                <CardAttachmentsSection
+                  boardId={board.boardId}
+                  cardId={detail.card.id}
+                  isOnline={isOnline}
+                  canWrite={false}
+                  readOnly
+                  preloadedAttachments={detail.attachments ?? []}
+                />
 
                 {/* Comments */}
                 {detail.comments.length > 0 && (

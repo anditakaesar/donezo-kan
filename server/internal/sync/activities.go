@@ -62,6 +62,8 @@ var (
 		string(model.ActivityTaskCompleted),
 		string(model.ActivityTaskUncompleted),
 		string(model.ActivityTaskDeleted),
+		string(model.ActivityAttachmentAdded),
+		string(model.ActivityAttachmentDeleted),
 	}
 )
 

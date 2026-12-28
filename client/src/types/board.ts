@@ -66,6 +66,26 @@ export interface ArchivedCardsPage {
   total: number;
 }
 
+export interface CardAttachmentEntity {
+  id: string;
+  boardId: string;
+  cardId: string;
+  uploaderUserId?: string | null;
+  uploaderName: string;
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+  isImage: boolean;
+  createdAt: string;
+}
+
+export interface CardAttachmentsResponse {
+  attachments: CardAttachmentEntity[];
+  maxFileSizeBytes: number;
+  maxAttachmentsPerCard: number;
+  allowedExtensions: string[];
+}
+
 export interface ArchivedCardDetail {
   card: CardEntity;
   prevListTitle?: string | null;
@@ -75,6 +95,7 @@ export interface ArchivedCardDetail {
   taskLists: TaskListEntity[];
   tasks: TaskEntity[];
   comments: CommentEntity[];
+  attachments: CardAttachmentEntity[];
 }
 
 export interface LabelEntity {
@@ -182,7 +203,9 @@ export type CardActivityAction =
   | 'TASK_UNCOMPLETED'
   | 'TASK_DELETED'
   | 'COMMENT_ADDED'
-  | 'COMMENT_DELETED';
+  | 'COMMENT_DELETED'
+  | 'ATTACHMENT_ADDED'
+  | 'ATTACHMENT_DELETED';
 
 export type CardActivityCategory = 'all' | 'moves' | 'comments' | 'changes';
 

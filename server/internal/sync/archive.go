@@ -481,6 +481,50 @@ func (s *Service) GetArchivedCardDetail(ctx context.Context, boardID, cardID, ca
 		detail.TaskLists = children.TaskLists
 		detail.Tasks = children.Tasks
 		detail.Comments = children.Comments
+
+		detail.Attachments = make([]model.CardAttachment, 0)
+		attRows, err := tx.Query(ctx, `
+			SELECT
+				a.id,
+				a.board_id,
+				a.card_id,
+				a.uploader_user_id,
+				COALESCE(NULLIF(u.name, ''), u.email, 'Unknown User') AS uploader_name,
+				a.filename,
+				a.mime_type,
+				a.size_bytes,
+				a.created_at
+			FROM card_attachments a
+			LEFT JOIN users u ON u.id = a.uploader_user_id
+			WHERE a.board_id = $1 AND a.card_id = $2
+			ORDER BY a.created_at DESC, a.id DESC
+		`, boardID, cardID)
+		if err != nil {
+			return fmt.Errorf("query archived card attachments: %w", err)
+		}
+		for attRows.Next() {
+			var att model.CardAttachment
+			if err := attRows.Scan(
+				&att.ID,
+				&att.BoardID,
+				&att.CardID,
+				&att.UploaderUserID,
+				&att.UploaderName,
+				&att.Filename,
+				&att.MimeType,
+				&att.SizeBytes,
+				&att.CreatedAt,
+			); err != nil {
+				attRows.Close()
+				return fmt.Errorf("scan archived card attachment: %w", err)
+			}
+			att.IsImage = model.IsPreviewableImageMime(att.MimeType)
+			detail.Attachments = append(detail.Attachments, att)
+		}
+		attRows.Close()
+		if err := attRows.Err(); err != nil {
+			return err
+		}
 		return nil
 	})
 	if err != nil {

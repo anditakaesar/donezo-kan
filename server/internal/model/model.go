@@ -2,6 +2,7 @@ package model
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -32,6 +33,21 @@ const (
 	BoardRoleEditor BoardRole = "editor"
 	BoardRoleViewer BoardRole = "viewer"
 )
+
+// CanWrite returns true for board roles that may mutate board/card state (owner or editor).
+func (r BoardRole) CanWrite() bool {
+	return r == BoardRoleOwner || r == BoardRoleEditor
+}
+
+// IsPreviewableImageMime returns true ONLY for safe raster image MIME types (never SVG/HTML).
+func IsPreviewableImageMime(mimeType string) bool {
+	switch strings.ToLower(strings.TrimSpace(mimeType)) {
+	case "image/png", "image/jpeg", "image/webp", "image/gif":
+		return true
+	default:
+		return false
+	}
+}
 
 // NotificationType matches PostgreSQL enum notification_type.
 type NotificationType string
@@ -226,14 +242,29 @@ type ArchivedCardSummary struct {
 
 // ArchivedCardDetail is the full read-only preview payload for a single archived card.
 type ArchivedCardDetail struct {
-	Card          Card           `json:"card"`
-	PrevListTitle *string        `json:"prevListTitle,omitempty"`
-	PrevListAlive bool           `json:"prevListAlive"`
-	CardLabels    []CardLabel    `json:"cardLabels"`
-	CardAssignees []CardAssignee `json:"cardAssignees"`
-	TaskLists     []TaskList     `json:"taskLists"`
-	Tasks         []Task         `json:"tasks"`
-	Comments      []Comment      `json:"comments"`
+	Card          Card             `json:"card"`
+	PrevListTitle *string          `json:"prevListTitle,omitempty"`
+	PrevListAlive bool             `json:"prevListAlive"`
+	CardLabels    []CardLabel      `json:"cardLabels"`
+	CardAssignees []CardAssignee   `json:"cardAssignees"`
+	TaskLists     []TaskList       `json:"taskLists"`
+	Tasks         []Task           `json:"tasks"`
+	Comments      []Comment        `json:"comments"`
+	Attachments   []CardAttachment `json:"attachments"`
+}
+
+// CardAttachment represents metadata for an online-only file attached to a card.
+type CardAttachment struct {
+	ID             uuid.UUID  `json:"id"`
+	BoardID        uuid.UUID  `json:"boardId"`
+	CardID         uuid.UUID  `json:"cardId"`
+	UploaderUserID *uuid.UUID `json:"uploaderUserId,omitempty"`
+	UploaderName   string     `json:"uploaderName"`
+	Filename       string     `json:"filename"`
+	MimeType       string     `json:"mimeType"`
+	SizeBytes      int64      `json:"sizeBytes"`
+	IsImage        bool       `json:"isImage"`
+	CreatedAt      time.Time  `json:"createdAt"`
 }
 
 // Label is a board-scoped colored label.
@@ -351,6 +382,8 @@ const (
 	ActivityTaskDeleted         CardActivityAction = "TASK_DELETED"
 	ActivityCommentAdded        CardActivityAction = "COMMENT_ADDED"
 	ActivityCommentDeleted      CardActivityAction = "COMMENT_DELETED"
+	ActivityAttachmentAdded     CardActivityAction = "ATTACHMENT_ADDED"
+	ActivityAttachmentDeleted   CardActivityAction = "ATTACHMENT_DELETED"
 )
 
 // CardActivity represents an append-only audit row in card_activities.

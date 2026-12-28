@@ -1,7 +1,10 @@
 package gc
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -16,6 +19,7 @@ import (
 	"donezo-kanban/server/internal/hlc"
 	"donezo-kanban/server/internal/model"
 	"donezo-kanban/server/internal/projects"
+	"donezo-kanban/server/internal/storage"
 	syncpkg "donezo-kanban/server/internal/sync"
 )
 
@@ -100,14 +104,37 @@ func TestGCRetentionWatermarkAnd410GoneResync(t *testing.T) {
 		t.Fatalf("backdate processed_ops: %v", err)
 	}
 
+	// Seed an attachment on oldDeletedCard so GC hard-delete cascades -> trigger -> blob deletion.
+	localStore, err := storage.NewLocalStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewLocalStore: %v", err)
+	}
+	blobPayload := []byte("expired card attachment payload")
+	blobSum := sha256.Sum256(blobPayload)
+	blobHex := hex.EncodeToString(blobSum[:])
+	blobKey := "attachments/" + board.ID.String() + "/" + oldDeletedCard.String() + "/" + uuid.NewString()
+	if err := localStore.Put(ctx, blobKey, bytes.NewReader(blobPayload), int64(len(blobPayload)), blobHex, "text/plain; charset=utf-8"); err != nil {
+		t.Fatalf("seed blob: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO card_attachments (
+			id, board_id, card_id, uploader_user_id, filename, mime_type, size_bytes, sha256_hex, storage_backend, storage_key
+		) VALUES ($1, $2, $3, $4, 'old.txt', 'text/plain; charset=utf-8', $5, $6, 'local', $7)
+	`, uuid.New(), board.ID, oldDeletedCard, ownerID, len(blobPayload), blobHex, blobKey); err != nil {
+		t.Fatalf("seed card_attachments: %v", err)
+	}
+
 	// Run GC pass.
-	worker := NewWorker(pool, slog.New(slog.NewJSONHandler(io.Discard, nil)), nil)
+	worker := NewWorker(pool, slog.New(slog.NewJSONHandler(io.Discard, nil)), nil).WithBlobStore(localStore)
 	stats, err := worker.RunOnce(ctx)
 	if err != nil {
 		t.Fatalf("RunOnce() error = %v", err)
 	}
-	if !stats.Acquired || stats.ProcessedOpsDeleted != 3 || stats.BoardEventsDeleted != 3 || stats.BoardsAdvancedMinSeq != 1 || stats.TombstonesDeleted != 1 {
+	if !stats.Acquired || stats.ProcessedOpsDeleted != 3 || stats.BoardEventsDeleted != 3 || stats.BoardsAdvancedMinSeq != 1 || stats.TombstonesDeleted != 1 || stats.BlobsDeleted != 1 {
 		t.Fatalf("unexpected GC stats: %+v", stats)
+	}
+	if _, _, err := localStore.Open(ctx, blobKey); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("expected cascaded attachment blob to be deleted from disk, got err=%v", err)
 	}
 
 	// Verify recentDeletedCard tombstone is still retained, while oldDeletedCard was hard-deleted.

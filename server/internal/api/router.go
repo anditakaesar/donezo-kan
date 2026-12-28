@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"donezo-kanban/server/internal/attachments"
 	"donezo-kanban/server/internal/auth"
 	"donezo-kanban/server/internal/config"
 	"donezo-kanban/server/internal/notifications"
@@ -22,6 +23,7 @@ type RouterDeps struct {
 	AuthService          *auth.Service
 	ProjectsService      *projects.Service
 	SyncService          *sync.Service
+	AttachmentsService   *attachments.Service
 	NotificationsService *notifications.Service
 	WSHandler            http.Handler
 	SPAHandler           http.Handler
@@ -138,6 +140,25 @@ func NewRouter(deps RouterDeps) http.Handler {
 		apiMux.Handle("GET /api/boards/{boardId}/cards/{cardId}/activities", auth.RequireAuth(http.HandlerFunc(sh.handleListCardActivities)))
 	}
 
+	// Online-only card file attachments (Local Volume or S3-compatible)
+	var attachmentUploadLimit int64
+	var extraImgOrigins []string
+	if deps.AttachmentsService != nil {
+		attH := &attachmentHandlers{
+			svc:           deps.AttachmentsService,
+			uploadLimiter: NewAttachmentUploadLimiter(),
+			logger:        logger,
+		}
+		attachmentUploadLimit = deps.AttachmentsService.MaxFileSizeBytes() + AttachmentMultipartOverhead
+		if origin := deps.AttachmentsService.PublicOrigin(); origin != "" {
+			extraImgOrigins = append(extraImgOrigins, origin)
+		}
+		apiMux.Handle("GET /api/boards/{boardId}/cards/{cardId}/attachments", auth.RequireAuth(http.HandlerFunc(attH.handleListCardAttachments)))
+		apiMux.Handle("POST /api/boards/{boardId}/cards/{cardId}/attachments", auth.RequireAuth(http.HandlerFunc(attH.handleUploadCardAttachment)))
+		apiMux.Handle("GET /api/boards/{boardId}/cards/{cardId}/attachments/{attachmentId}/download", auth.RequireAuth(http.HandlerFunc(attH.handleDownloadCardAttachment)))
+		apiMux.Handle("DELETE /api/boards/{boardId}/cards/{cardId}/attachments/{attachmentId}", auth.RequireAuth(http.HandlerFunc(attH.handleDeleteCardAttachment)))
+	}
+
 	// Notifications inbox REST endpoints
 	if deps.NotificationsService != nil {
 		nh := &notificationHandlers{svc: deps.NotificationsService}
@@ -146,7 +167,7 @@ func NewRouter(deps RouterDeps) http.Handler {
 	}
 
 	var apiHandler http.Handler = apiMux
-	apiHandler = routeAwareBodyLimitMiddleware(DefaultMaxBodyBytes, OpsMaxBodyBytes)(apiHandler)
+	apiHandler = routeAwareBodyLimitMiddleware(DefaultMaxBodyBytes, OpsMaxBodyBytes, attachmentUploadLimit)(apiHandler)
 	apiHandler = WriteDeadlineMiddleware(30 * time.Second)(apiHandler)
 	apiHandler = auth.CSRFMiddleware(deps.Config.AppOrigin)(apiHandler)
 
@@ -170,6 +191,6 @@ func NewRouter(deps RouterDeps) http.Handler {
 	var root http.Handler = mux
 	root = RequestLoggingMiddleware(logger)(root)
 	root = auth.OptionalAuthMiddleware(deps.AuthService, deps.Config.SecureCookies)(root)
-	root = SecurityHeadersMiddleware(deps.Config.SecureCookies)(root)
+	root = SecurityHeadersMiddleware(deps.Config.SecureCookies, extraImgOrigins...)(root)
 	return root
 }

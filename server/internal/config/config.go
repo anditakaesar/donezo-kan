@@ -8,33 +8,73 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
-const DefaultTrustedProxyCIDRs = "127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7"
+const (
+	DefaultTrustedProxyCIDRs      = "127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7"
+	DefaultStorageBackend         = "local"
+	DefaultStorageLocalDir        = "./data/attachments"
+	DefaultAttachmentMaxBytes     = 25 * 1024 * 1024 // 25 MiB
+	MinAttachmentMaxBytes         = 1024
+	MaxAttachmentMaxBytes         = 250 * 1024 * 1024 // 250 MiB
+	DefaultAttachmentMaxPerCard   = 50
+	MaxAttachmentMaxPerCard       = 500
+	DefaultS3Region               = "us-east-1"
+	DefaultS3PresignTTL           = 5 * time.Minute
+	MinS3PresignTTL               = 30 * time.Second
+	MaxS3PresignTTL               = 15 * time.Minute
+)
 
 // Config holds typed runtime configuration loaded from environment variables.
 type Config struct {
-	DatabaseURL       string
-	AppOrigin         string
-	ListenAddr        string
-	MetricsAddr       string
-	AllowOpenSignup   bool
-	SecureCookies     bool
-	TrustProxyHeaders bool
-	TrustedProxyCIDRs []netip.Prefix
-	LogLevel          slog.Level
+	DatabaseURL          string
+	AppOrigin            string
+	ListenAddr           string
+	MetricsAddr          string
+	AllowOpenSignup      bool
+	SecureCookies        bool
+	TrustProxyHeaders    bool
+	TrustedProxyCIDRs    []netip.Prefix
+	LogLevel             slog.Level
+	StorageBackend       string
+	StorageLocalDir      string
+	AttachmentMaxBytes   int64
+	AttachmentMaxPerCard int
+	S3Endpoint           string
+	S3PublicEndpoint     string
+	S3Region             string
+	S3Bucket             string
+	S3AccessKeyID        string
+	S3SecretAccessKey    string
+	S3UsePathStyle       bool
+	S3KeyPrefix          string
+	S3PresignTTL         time.Duration
 }
 
 // LoadFromEnv loads configuration from process environment variables with safe defaults.
 func LoadFromEnv() (Config, error) {
 	cfg := Config{
-		DatabaseURL:       getEnvOrDefault("DATABASE_URL", "postgres://kanban:kanban@127.0.0.1:5432/kanban?sslmode=disable"),
-		AppOrigin:         strings.TrimRight(getEnvOrDefault("APP_ORIGIN", "http://localhost:5173"), "/"),
-		ListenAddr:        getEnvOrDefault("LISTEN_ADDR", ":8080"),
-		MetricsAddr:       getEnvOrDefault("METRICS_ADDR", "127.0.0.1:9090"),
-		AllowOpenSignup:   false,
-		TrustProxyHeaders: false,
-		LogLevel:          slog.LevelInfo,
+		DatabaseURL:          getEnvOrDefault("DATABASE_URL", "postgres://kanban:kanban@127.0.0.1:5432/kanban?sslmode=disable"),
+		AppOrigin:            strings.TrimRight(getEnvOrDefault("APP_ORIGIN", "http://localhost:5173"), "/"),
+		ListenAddr:           getEnvOrDefault("LISTEN_ADDR", ":8080"),
+		MetricsAddr:          getEnvOrDefault("METRICS_ADDR", "127.0.0.1:9090"),
+		AllowOpenSignup:      false,
+		TrustProxyHeaders:    false,
+		LogLevel:             slog.LevelInfo,
+		StorageBackend:       strings.ToLower(getEnvOrDefault("STORAGE_BACKEND", DefaultStorageBackend)),
+		StorageLocalDir:      getEnvOrDefault("STORAGE_LOCAL_DIR", DefaultStorageLocalDir),
+		AttachmentMaxBytes:   DefaultAttachmentMaxBytes,
+		AttachmentMaxPerCard: DefaultAttachmentMaxPerCard,
+		S3Endpoint:           strings.TrimRight(strings.TrimSpace(os.Getenv("S3_ENDPOINT")), "/"),
+		S3PublicEndpoint:     strings.TrimRight(strings.TrimSpace(os.Getenv("S3_PUBLIC_ENDPOINT")), "/"),
+		S3Region:             getEnvOrDefault("S3_REGION", DefaultS3Region),
+		S3Bucket:             strings.TrimSpace(os.Getenv("S3_BUCKET")),
+		S3AccessKeyID:        strings.TrimSpace(os.Getenv("S3_ACCESS_KEY_ID")),
+		S3SecretAccessKey:    strings.TrimSpace(os.Getenv("S3_SECRET_ACCESS_KEY")),
+		S3UsePathStyle:       true,
+		S3KeyPrefix:          strings.Trim(strings.TrimSpace(os.Getenv("S3_KEY_PREFIX")), "/"),
+		S3PresignTTL:         DefaultS3PresignTTL,
 	}
 
 	if err := validateOrigin(cfg.AppOrigin); err != nil {
@@ -59,6 +99,60 @@ func LoadFromEnv() (Config, error) {
 
 	if cfg.LogLevel, err = parseLogLevel(getEnvOrDefault("LOG_LEVEL", "info")); err != nil {
 		return Config{}, err
+	}
+
+	if cfg.AttachmentMaxBytes, err = parseInt64Env("ATTACHMENT_MAX_BYTES", DefaultAttachmentMaxBytes); err != nil {
+		return Config{}, err
+	}
+	if cfg.AttachmentMaxBytes < MinAttachmentMaxBytes || cfg.AttachmentMaxBytes > MaxAttachmentMaxBytes {
+		return Config{}, fmt.Errorf("ATTACHMENT_MAX_BYTES must be between %d and %d", MinAttachmentMaxBytes, MaxAttachmentMaxBytes)
+	}
+
+	if cfg.AttachmentMaxPerCard, err = parseIntEnv("ATTACHMENT_MAX_PER_CARD", DefaultAttachmentMaxPerCard); err != nil {
+		return Config{}, err
+	}
+	if cfg.AttachmentMaxPerCard < 1 || cfg.AttachmentMaxPerCard > MaxAttachmentMaxPerCard {
+		return Config{}, fmt.Errorf("ATTACHMENT_MAX_PER_CARD must be between 1 and %d", MaxAttachmentMaxPerCard)
+	}
+
+	if cfg.S3UsePathStyle, err = parseBoolEnv("S3_USE_PATH_STYLE", true); err != nil {
+		return Config{}, err
+	}
+	if cfg.S3PresignTTL, err = parseDurationEnv("S3_PRESIGN_TTL", DefaultS3PresignTTL); err != nil {
+		return Config{}, err
+	}
+	if cfg.S3PresignTTL < MinS3PresignTTL || cfg.S3PresignTTL > MaxS3PresignTTL {
+		return Config{}, fmt.Errorf("S3_PRESIGN_TTL must be between %s and %s", MinS3PresignTTL, MaxS3PresignTTL)
+	}
+
+	switch cfg.StorageBackend {
+	case "local":
+		if strings.TrimSpace(cfg.StorageLocalDir) == "" {
+			return Config{}, fmt.Errorf("STORAGE_LOCAL_DIR must not be empty when STORAGE_BACKEND=local")
+		}
+	case "s3":
+		if cfg.S3Endpoint == "" {
+			return Config{}, fmt.Errorf("S3_ENDPOINT is required when STORAGE_BACKEND=s3")
+		}
+		if err := validateEndpointURL(cfg.S3Endpoint); err != nil {
+			return Config{}, fmt.Errorf("invalid S3_ENDPOINT: %w", err)
+		}
+		if cfg.S3PublicEndpoint == "" {
+			cfg.S3PublicEndpoint = cfg.S3Endpoint
+		} else if err := validateEndpointURL(cfg.S3PublicEndpoint); err != nil {
+			return Config{}, fmt.Errorf("invalid S3_PUBLIC_ENDPOINT: %w", err)
+		}
+		if cfg.S3Bucket == "" {
+			return Config{}, fmt.Errorf("S3_BUCKET is required when STORAGE_BACKEND=s3")
+		}
+		if cfg.S3AccessKeyID == "" {
+			return Config{}, fmt.Errorf("S3_ACCESS_KEY_ID is required when STORAGE_BACKEND=s3")
+		}
+		if cfg.S3SecretAccessKey == "" {
+			return Config{}, fmt.Errorf("S3_SECRET_ACCESS_KEY is required when STORAGE_BACKEND=s3")
+		}
+	default:
+		return Config{}, fmt.Errorf("invalid STORAGE_BACKEND %q (expected local or s3)", cfg.StorageBackend)
 	}
 
 	return cfg, nil
@@ -124,6 +218,56 @@ func parseBoolEnv(key string, fallback bool) (bool, error) {
 	v, err := strconv.ParseBool(raw)
 	if err != nil {
 		return false, fmt.Errorf("invalid boolean for %s: %w", key, err)
+	}
+	return v, nil
+}
+
+func validateEndpointURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return err
+	}
+	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("must include http/https scheme and host, got %q", raw)
+	}
+	if u.RawQuery != "" || u.Fragment != "" {
+		return fmt.Errorf("must not include query or fragment, got %q", raw)
+	}
+	return nil
+}
+
+func parseInt64Env(key string, fallback int64) (int64, error) {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback, nil
+	}
+	v, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("invalid integer for %s: %w", key, err)
+	}
+	return v, nil
+}
+
+func parseIntEnv(key string, fallback int) (int, error) {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback, nil
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0, fmt.Errorf("invalid integer for %s: %w", key, err)
+	}
+	return v, nil
+}
+
+func parseDurationEnv(key string, fallback time.Duration) (time.Duration, error) {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback, nil
+	}
+	v, err := time.ParseDuration(raw)
+	if err != nil {
+		return 0, fmt.Errorf("invalid duration for %s: %w", key, err)
 	}
 	return v, nil
 }

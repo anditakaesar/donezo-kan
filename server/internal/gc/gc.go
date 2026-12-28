@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"donezo-kanban/server/internal/db"
+	"donezo-kanban/server/internal/storage"
 )
 
 const (
@@ -45,11 +46,13 @@ type Stats struct {
 	NotificationsDeleted int64
 	SessionsDeleted      int64
 	AuthTokensDeleted    int64
+	BlobsDeleted         int64
 }
 
 // Worker runs periodic retention, watermark advancement, and tombstone pruning.
 type Worker struct {
 	pool     *pgxpool.Pool
+	store    storage.Store
 	logger   *slog.Logger
 	observer Observer
 	interval time.Duration
@@ -71,6 +74,12 @@ func NewWorker(pool *pgxpool.Pool, logger *slog.Logger, observer Observer) *Work
 		interval: DefaultGCInterval,
 		now:      func() time.Time { return time.Now().UTC() },
 	}
+}
+
+// WithBlobStore attaches an attachment storage backend so GC drains pending_blob_deletions.
+func (w *Worker) WithBlobStore(store storage.Store) *Worker {
+	w.store = store
+	return w
 }
 
 // Start runs the GC worker on an hourly schedule until ctx is cancelled.
@@ -99,6 +108,7 @@ func (w *Worker) Start(ctx context.Context) {
 					"notificationsDeleted", stats.NotificationsDeleted,
 					"sessionsDeleted", stats.SessionsDeleted,
 					"authTokensDeleted", stats.AuthTokensDeleted,
+					"blobsDeleted", stats.BlobsDeleted,
 				)
 			}
 		}
@@ -209,6 +219,16 @@ func (w *Worker) RunOnce(ctx context.Context) (Stats, error) {
 	stats.ProjectsDeleted = projectsTag.RowsAffected()
 	w.observer.OnGCPruned("projects", stats.ProjectsDeleted)
 
+	// 3c. Drain pending attachment blob deletions triggered by explicit deletes or 30d cascades.
+	if w.store != nil {
+		blobsDeleted, err := w.prunePendingBlobs(ctx)
+		if err != nil {
+			return stats, err
+		}
+		stats.BlobsDeleted = blobsDeleted
+		w.observer.OnGCPruned("attachment_blobs", stats.BlobsDeleted)
+	}
+
 	// 4. Prune old notifications (read > 90d, all > 180d).
 	readNotifCutoff := now.Add(-NotificationReadRetention)
 	maxNotifCutoff := now.Add(-NotificationMaxRetention)
@@ -298,4 +318,56 @@ func (w *Worker) pruneBoardEvents(ctx context.Context, boardID uuid.UUID, cutoff
 		return nil
 	})
 	return deleted, advanced, err
+}
+
+func (w *Worker) prunePendingBlobs(ctx context.Context) (int64, error) {
+	const batchLimit = 200
+	const maxAttempts = 10
+
+	rows, err := w.pool.Query(ctx, `
+		SELECT id, storage_key
+		FROM pending_blob_deletions
+		WHERE storage_backend = $1 AND attempts < $2
+		ORDER BY id ASC
+		LIMIT $3
+	`, w.store.Backend(), maxAttempts, batchLimit)
+	if err != nil {
+		return 0, fmt.Errorf("query pending_blob_deletions: %w", err)
+	}
+	type pendingBlob struct {
+		id  int64
+		key string
+	}
+	var batch []pendingBlob
+	for rows.Next() {
+		var pb pendingBlob
+		if err := rows.Scan(&pb.id, &pb.key); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		batch = append(batch, pb)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+
+	var deleted int64
+	for _, pb := range batch {
+		if err := w.store.Delete(ctx, pb.key); err != nil {
+			w.logger.Warn("gc failed to delete attachment blob; will retry",
+				"id", pb.id, "storageKey", pb.key, "error", err)
+			_, _ = w.pool.Exec(ctx, `
+				UPDATE pending_blob_deletions
+				SET attempts = attempts + 1, last_error = $1
+				WHERE id = $2
+			`, err.Error(), pb.id)
+			continue
+		}
+		if _, err := w.pool.Exec(ctx, `DELETE FROM pending_blob_deletions WHERE id = $1`, pb.id); err != nil {
+			return deleted, fmt.Errorf("remove completed pending_blob_deletion %d: %w", pb.id, err)
+		}
+		deleted++
+	}
+	return deleted, nil
 }

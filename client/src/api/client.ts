@@ -19,6 +19,8 @@ import type {
   BoardSnapshot,
   CardActivitiesPage,
   CardActivityCategory,
+  CardAttachmentEntity,
+  CardAttachmentsResponse,
 } from '../types/board';
 import type { EventsPage, MutableOpType, OpRequest, OpResponse } from '../types/sync';
 
@@ -461,6 +463,85 @@ export class ApiClient {
       undefined,
       signal,
     );
+  }
+
+  // --- File Attachments (Online-Only REST) ---
+
+  listCardAttachments(
+    boardId: string,
+    cardId: string,
+    signal?: AbortSignal,
+  ): Promise<CardAttachmentsResponse> {
+    return this.request<CardAttachmentsResponse>(
+      'GET',
+      `/api/boards/${encodeURIComponent(boardId)}/cards/${encodeURIComponent(cardId)}/attachments`,
+      undefined,
+      signal,
+    );
+  }
+
+  async uploadCardAttachment(
+    boardId: string,
+    cardId: string,
+    file: File,
+    signal?: AbortSignal,
+  ): Promise<{ attachment: CardAttachmentEntity }> {
+    const form = new FormData();
+    form.append('file', file, file.name);
+
+    const res = await this.fetchImpl(
+      `${this.baseUrl}/api/boards/${encodeURIComponent(boardId)}/cards/${encodeURIComponent(cardId)}/attachments`,
+      {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          Accept: 'application/json',
+          'X-CSRF-Protection': '1',
+        },
+        body: form,
+        signal,
+      },
+    );
+
+    const contentType = res.headers.get('content-type') ?? '';
+    const isJson = contentType.includes('application/json');
+    const data = isJson
+      ? ((await res.json().catch(() => null)) as Record<string, unknown> | null)
+      : null;
+
+    if (!res.ok) {
+      const code = typeof data?.code === 'string' ? data.code : `HTTP_${res.status}`;
+      const message =
+        typeof data?.message === 'string'
+          ? data.message
+          : typeof data?.error === 'string'
+            ? data.error
+            : res.statusText || 'Upload failed';
+      throw new ApiError(res.status, code, message, data ?? undefined);
+    }
+
+    return data as { attachment: CardAttachmentEntity };
+  }
+
+  deleteCardAttachment(
+    boardId: string,
+    cardId: string,
+    attachmentId: string,
+  ): Promise<{ ok: boolean }> {
+    return this.request<{ ok: boolean }>(
+      'DELETE',
+      `/api/boards/${encodeURIComponent(boardId)}/cards/${encodeURIComponent(cardId)}/attachments/${encodeURIComponent(attachmentId)}`,
+    );
+  }
+
+  getAttachmentDownloadUrl(
+    boardId: string,
+    cardId: string,
+    attachmentId: string,
+    inline = false,
+  ): string {
+    const base = `${this.baseUrl}/api/boards/${encodeURIComponent(boardId)}/cards/${encodeURIComponent(cardId)}/attachments/${encodeURIComponent(attachmentId)}/download`;
+    return inline ? `${base}?inline=1` : base;
   }
 }
 

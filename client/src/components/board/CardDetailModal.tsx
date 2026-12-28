@@ -26,6 +26,7 @@ import {
   History,
   Link2,
   MessageSquare,
+  Paperclip,
   Pencil,
   Plus,
   RefreshCw,
@@ -64,6 +65,7 @@ import {
   isLightHex,
 } from '../../ui/presets';
 import { Avatar } from '../ui/Primitives';
+import { CardAttachmentsSection } from './CardAttachmentsSection';
 
 type EnqueueFn = <T extends MutableOpType>(type: T, payload: OpPayloadMap[T]) => Promise<unknown>;
 
@@ -98,6 +100,8 @@ function ActivityKindIcon({ kind }: { kind: ActivityIconKind }) {
       return <Tag className={cls} />;
     case 'checklist':
       return <CheckSquare className={cls} />;
+    case 'attachment':
+      return <Paperclip className={cls} />;
     case 'edited':
     default:
       return <Pencil className={cls} />;
@@ -643,6 +647,7 @@ export function CardDetailModal({
   const [descTab, setDescTab] = useState<'write' | 'preview'>('write');
   const [descDraft, setDescDraft] = useState(card?.description ?? '');
   const descRef = useRef<HTMLTextAreaElement>(null);
+  const triggerAttachmentUploadRef = useRef<(() => void) | null>(null);
 
   // Right sidebar popovers
   const [popover, setPopover] = useState<ActivePopover>('none');
@@ -1532,6 +1537,17 @@ export function CardDetailModal({
                 </section>
               )}
 
+              {/* Attachments Section (Online-Only REST) */}
+              <CardAttachmentsSection
+                boardId={board.boardId}
+                cardId={card.id}
+                isOnline={isOnline}
+                canWrite={canWrite}
+                effectiveRole={board.effectiveRole}
+                currentUserId={currentUser.id}
+                triggerUploadRef={triggerAttachmentUploadRef}
+              />
+
               {/* Comments Section */}
               {/* COMMENTS & ACTIONS TABS */}
               <section className="space-y-3 pt-2 border-t border-border-light">
@@ -1907,6 +1923,20 @@ export function CardDetailModal({
                       className="w-full h-9 flex items-center gap-2 border border-border-light bg-surface-subtle hover:bg-surface-hover px-3 text-xs font-medium text-text-primary cursor-pointer shadow-block-xs"
                     >
                       <SquareCheckBig className="h-3.5 w-3.5 text-text-secondary shrink-0" /> Task List
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={!isOnline}
+                      onClick={() => triggerAttachmentUploadRef.current?.()}
+                      title={
+                        isOnline
+                          ? 'Upload file attachment'
+                          : 'File attachments require an active connection'
+                      }
+                      className="w-full h-9 flex items-center gap-2 border border-border-light bg-surface-subtle hover:bg-surface-hover px-3 text-xs font-medium text-text-primary disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed shadow-block-xs"
+                    >
+                      <Paperclip className="h-3.5 w-3.5 text-text-secondary shrink-0" /> Attachment
                     </button>
 
                     {/* POPOVERS — all inputs & actions unified to h-8 */}
