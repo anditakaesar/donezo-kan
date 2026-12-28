@@ -17,12 +17,13 @@ import { ProjectsPage } from './components/projects/ProjectsPage';
 import { SyncToastStack } from './components/ui/Primitives';
 import { SyncEngine } from './sync/SyncEngine';
 import { useSyncEngineStatus } from './sync/useBoardSync';
-import type { ProjectSummary, User, UserPreferences } from './types/auth';
+import type { ProjectSummary, SSOStatus, User, UserPreferences } from './types/auth';
 import {
   buildBoardUrl,
   clearLastOpenedBoard,
   navigate,
   parseRoute,
+  sanitizeNextPath,
   useAppRoute,
 } from './ui/router';
 
@@ -43,6 +44,8 @@ export default function App() {
   const [booting, setBooting] = useState(true);
   const [initialized, setInitialized] = useState(true);
   const [allowOpenSignup, setAllowOpenSignup] = useState(false);
+  const [localLoginEnabled, setLocalLoginEnabled] = useState(true);
+  const [ssoStatus, setSsoStatus] = useState<SSOStatus>({ enabled: false });
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [preferences, setPreferences] = useState<UserPreferences | null>(null);
 
@@ -66,6 +69,8 @@ export default function App() {
         if (cancelled) return;
         setInitialized(status.initialized);
         setAllowOpenSignup(status.allowOpenSignup);
+        setLocalLoginEnabled(status.localLoginEnabled ?? true);
+        setSsoStatus(status.sso ?? { enabled: false });
         setCurrentUser(status.currentUser ?? null);
       } catch {
         // Offline or network hiccup during boot: keep UI responsive.
@@ -155,7 +160,10 @@ export default function App() {
       route.view === 'login' || route.view === 'register' || route.view === 'reset_password';
 
     if (!currentUser && !isPublicRoute) {
-      navigate('/login', { replace: true });
+      const target = sanitizeNextPath(`${rawRoute.pathname}${rawRoute.search}`);
+      const loginUrl =
+        target !== '/' ? `/login?next=${encodeURIComponent(target)}` : '/login';
+      navigate(loginUrl, { replace: true });
       return;
     }
 
@@ -167,7 +175,7 @@ export default function App() {
     if (currentUser && route.view === 'admin' && !currentUser.isAdmin) {
       navigate('/', { replace: true });
     }
-  }, [booting, initialized, currentUser, route.view]);
+  }, [booting, initialized, currentUser, route.view, rawRoute.pathname, rawRoute.search]);
 
   const handleAuthenticated = useCallback((user: User) => {
     setInitialized(true);
@@ -176,8 +184,12 @@ export default function App() {
 
   const handleSignOutAndWipe = useCallback(async () => {
     const uid = currentUser?.id;
+    let logoutRedirectUrl: string | undefined;
     try {
-      await defaultApiClient.logout();
+      const res = await defaultApiClient.logout();
+      if (typeof res?.logoutRedirectUrl === 'string' && res.logoutRedirectUrl.trim()) {
+        logoutRedirectUrl = res.logoutRedirectUrl.trim();
+      }
     } catch {
       // Proceed with local wipe even if network/session is already gone.
     }
@@ -190,6 +202,10 @@ export default function App() {
     setNotificationsOpen(false);
     setMembersModal(null);
     setCurrentUser(null);
+    if (logoutRedirectUrl) {
+      window.location.assign(logoutRedirectUrl);
+      return;
+    }
     navigate('/login', { replace: true });
   }, [currentUser?.id, engine]);
 
@@ -241,7 +257,14 @@ export default function App() {
   }
   if (route.view === 'login') {
     return (
-      <LoginPage allowOpenSignup={allowOpenSignup} onAuthenticated={handleAuthenticated} />
+      <LoginPage
+        allowOpenSignup={allowOpenSignup}
+        localLoginEnabled={localLoginEnabled}
+        sso={ssoStatus}
+        ssoError={route.ssoError}
+        nextPath={route.next}
+        onAuthenticated={handleAuthenticated}
+      />
     );
   }
   if (route.view === 'register') {
@@ -249,6 +272,8 @@ export default function App() {
       <RegisterPage
         token={route.token}
         allowOpenSignup={allowOpenSignup}
+        localLoginEnabled={localLoginEnabled}
+        sso={ssoStatus}
         onAuthenticated={handleAuthenticated}
       />
     );
@@ -293,6 +318,8 @@ export default function App() {
             section={route.section}
             user={currentUser}
             preferences={preferences}
+            sso={ssoStatus}
+            localLoginEnabled={localLoginEnabled}
             onUserUpdated={setCurrentUser}
             onPreferencesUpdated={setPreferences}
             onSignOutAndWipe={handleSignOutAndWipe}
@@ -365,6 +392,8 @@ export default function App() {
         open={syncStatus?.authState === 'reauth_required'}
         user={currentUser}
         pendingCount={syncStatus?.totalPendingOps ?? 0}
+        sso={ssoStatus}
+        localLoginEnabled={localLoginEnabled}
         onReauthenticated={handleReauthenticated}
         onDiscardAndSignOut={handleSignOutAndWipe}
       />

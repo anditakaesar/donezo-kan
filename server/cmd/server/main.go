@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -23,6 +24,7 @@ import (
 	"donezo-kanban/server/internal/notifications"
 	"donezo-kanban/server/internal/projects"
 	"donezo-kanban/server/internal/realtime"
+	"donezo-kanban/server/internal/sso"
 	"donezo-kanban/server/internal/storage"
 	"donezo-kanban/server/internal/sync"
 	"donezo-kanban/server/internal/web"
@@ -56,7 +58,24 @@ func main() {
 	}
 	logger.Info("database migrations up to date")
 
-	authSvc := auth.NewService(pool, cfg.AppOrigin, cfg.AllowOpenSignup)
+	authSvc := auth.NewService(pool, cfg.AppOrigin, cfg.AllowOpenSignup).WithSSOOptions(auth.SSOOptions{
+		Enabled:              cfg.SSOEnabled,
+		DisplayName:          cfg.SSODisplayName,
+		AutoRegister:         cfg.SSOAutoRegister,
+		AutoLinkByEmail:      cfg.SSOAutoLinkByEmail,
+		RequireVerifiedEmail: cfg.SSORequireVerifiedEmail,
+		DisableLocalLogin:    cfg.SSODisableLocalLogin,
+		AllowedGroups:        cfg.SSOAllowedGroups,
+		AdminGroup:           cfg.SSOAdminGroup,
+	})
+	ssoProvider := sso.NewProviderFromConfig(cfg)
+	if ssoProvider != nil {
+		logger.Info("OIDC SSO enabled",
+			"displayName", cfg.SSODisplayName,
+			"issuer", cfg.SSOIssuerURL,
+			"disableLocalLogin", cfg.SSODisableLocalLogin,
+		)
+	}
 
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
@@ -82,10 +101,16 @@ func main() {
 
 	projectsSvc := projects.NewService(pool)
 	syncSvc := sync.NewService(pool, metricsReg)
+	var attachmentTempDir string
+	if cfg.StorageBackend == storage.BackendLocal {
+		attachmentTempDir = filepath.Join(cfg.StorageLocalDir, ".tmp")
+		cleanupStaleUploadTempFiles(attachmentTempDir, logger)
+	}
 	attachmentsSvc := attachments.NewService(pool, blobStore, attachments.Config{
 		MaxFileSizeBytes:      cfg.AttachmentMaxBytes,
 		MaxAttachmentsPerCard: cfg.AttachmentMaxPerCard,
 		S3PresignTTL:          cfg.S3PresignTTL,
+		TempDir:               attachmentTempDir,
 	}, logger)
 	notifSvc := notifications.NewService(pool)
 
@@ -105,6 +130,7 @@ func main() {
 		Config:               cfg,
 		Pool:                 pool,
 		AuthService:          authSvc,
+		SSOProvider:          ssoProvider,
 		ProjectsService:      projectsSvc,
 		SyncService:          syncSvc,
 		AttachmentsService:   attachmentsSvc,
@@ -197,4 +223,21 @@ func runBootstrapAdminCLI(ctx context.Context, authSvc *auth.Service, args []str
 
 	_, err := authSvc.BootstrapAdmin(ctx, *email, *name, pw, "cli", false)
 	return err
+}
+
+func cleanupStaleUploadTempFiles(dir string, logger *slog.Logger) {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		logger.Warn("failed to initialize attachment staging dir", "dir", dir, "error", err)
+		return
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasPrefix(entry.Name(), "kanban-att-") {
+			continue
+		}
+		_ = os.Remove(filepath.Join(dir, entry.Name()))
+	}
 }

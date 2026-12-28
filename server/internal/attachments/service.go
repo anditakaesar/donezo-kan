@@ -55,11 +55,12 @@ type DownloadResult struct {
 	RedirectURL        string
 }
 
-// Config controls Attachment Service limits and presign expiry.
+// Config controls Attachment Service limits, temp staging dir, and presign expiry.
 type Config struct {
 	MaxFileSizeBytes      int64
 	MaxAttachmentsPerCard int
 	S3PresignTTL          time.Duration
+	TempDir               string
 }
 
 // Service manages online-only card file attachments backed by PostgreSQL + storage.Store.
@@ -210,7 +211,12 @@ func (s *Service) Upload(
 	}
 
 	// 2. Stream uploaded bytes to a temp file while hashing SHA-256 and enforcing MaxFileSizeBytes.
-	tmpFile, err := os.CreateTemp("", "kanban-att-*")
+	if s.cfg.TempDir != "" {
+		if err := os.MkdirAll(s.cfg.TempDir, 0o750); err != nil {
+			return model.CardAttachment{}, fmt.Errorf("create upload temp dir: %w", err)
+		}
+	}
+	tmpFile, err := os.CreateTemp(s.cfg.TempDir, "kanban-att-*")
 	if err != nil {
 		return model.CardAttachment{}, fmt.Errorf("create upload temp file: %w", err)
 	}

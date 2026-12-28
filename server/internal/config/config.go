@@ -24,6 +24,12 @@ const (
 	DefaultS3PresignTTL           = 5 * time.Minute
 	MinS3PresignTTL               = 30 * time.Second
 	MaxS3PresignTTL               = 15 * time.Minute
+	DefaultSSODisplayName         = "SSO"
+	DefaultSSOScopes              = "openid email profile"
+	DefaultSSOGroupsClaim         = "groups"
+	DefaultSSORateLimitPerMin     = 20
+	MinSSORateLimitPerMin         = 1
+	MaxSSORateLimitPerMin         = 600
 )
 
 // Config holds typed runtime configuration loaded from environment variables.
@@ -47,9 +53,25 @@ type Config struct {
 	S3Bucket             string
 	S3AccessKeyID        string
 	S3SecretAccessKey    string
-	S3UsePathStyle       bool
-	S3KeyPrefix          string
-	S3PresignTTL         time.Duration
+	S3UsePathStyle          bool
+	S3KeyPrefix             string
+	S3PresignTTL            time.Duration
+	SSOEnabled              bool
+	SSODisplayName          string
+	SSOIssuerURL            string
+	SSOClientID             string
+	SSOClientSecret         string
+	SSORedirectURL          string
+	SSOScopes               []string
+	SSOAutoRegister         bool
+	SSOAutoLinkByEmail      bool
+	SSORequireVerifiedEmail bool
+	SSODisableLocalLogin    bool
+	SSOGroupsClaim          string
+	SSOAllowedGroups        []string
+	SSOAdminGroup           string
+	SSOEndSessionRedirect   bool
+	SSORateLimitPerMin      int
 }
 
 // LoadFromEnv loads configuration from process environment variables with safe defaults.
@@ -72,9 +94,22 @@ func LoadFromEnv() (Config, error) {
 		S3Bucket:             strings.TrimSpace(os.Getenv("S3_BUCKET")),
 		S3AccessKeyID:        strings.TrimSpace(os.Getenv("S3_ACCESS_KEY_ID")),
 		S3SecretAccessKey:    strings.TrimSpace(os.Getenv("S3_SECRET_ACCESS_KEY")),
-		S3UsePathStyle:       true,
-		S3KeyPrefix:          strings.Trim(strings.TrimSpace(os.Getenv("S3_KEY_PREFIX")), "/"),
-		S3PresignTTL:         DefaultS3PresignTTL,
+		S3UsePathStyle:          true,
+		S3KeyPrefix:             strings.Trim(strings.TrimSpace(os.Getenv("S3_KEY_PREFIX")), "/"),
+		S3PresignTTL:            DefaultS3PresignTTL,
+		SSODisplayName:          getEnvOrDefault("SSO_DISPLAY_NAME", DefaultSSODisplayName),
+		SSOIssuerURL:            strings.TrimSpace(os.Getenv("SSO_ISSUER_URL")),
+		SSOClientID:             strings.TrimSpace(os.Getenv("SSO_CLIENT_ID")),
+		SSOClientSecret:         strings.TrimSpace(os.Getenv("SSO_CLIENT_SECRET")),
+		SSORedirectURL:          strings.TrimSpace(os.Getenv("SSO_REDIRECT_URL")),
+		SSOAutoRegister:         true,
+		SSOAutoLinkByEmail:      true,
+		SSORequireVerifiedEmail: true,
+		SSODisableLocalLogin:    false,
+		SSOGroupsClaim:          getEnvOrDefault("SSO_GROUPS_CLAIM", DefaultSSOGroupsClaim),
+		SSOAdminGroup:           strings.TrimSpace(os.Getenv("SSO_ADMIN_GROUP")),
+		SSOEndSessionRedirect:   false,
+		SSORateLimitPerMin:      DefaultSSORateLimitPerMin,
 	}
 
 	if err := validateOrigin(cfg.AppOrigin); err != nil {
@@ -153,6 +188,53 @@ func LoadFromEnv() (Config, error) {
 		}
 	default:
 		return Config{}, fmt.Errorf("invalid STORAGE_BACKEND %q (expected local or s3)", cfg.StorageBackend)
+	}
+
+	if cfg.SSOEnabled, err = parseBoolEnv("SSO_ENABLED", false); err != nil {
+		return Config{}, err
+	}
+	if cfg.SSOAutoRegister, err = parseBoolEnv("SSO_AUTO_REGISTER", true); err != nil {
+		return Config{}, err
+	}
+	if cfg.SSOAutoLinkByEmail, err = parseBoolEnv("SSO_AUTO_LINK_BY_EMAIL", true); err != nil {
+		return Config{}, err
+	}
+	if cfg.SSORequireVerifiedEmail, err = parseBoolEnv("SSO_REQUIRE_VERIFIED_EMAIL", true); err != nil {
+		return Config{}, err
+	}
+	if cfg.SSODisableLocalLogin, err = parseBoolEnv("SSO_DISABLE_LOCAL_LOGIN", false); err != nil {
+		return Config{}, err
+	}
+	if cfg.SSOEndSessionRedirect, err = parseBoolEnv("SSO_END_SESSION_REDIRECT", false); err != nil {
+		return Config{}, err
+	}
+	if cfg.SSORateLimitPerMin, err = parseIntEnv("SSO_RATE_LIMIT_PER_MIN", DefaultSSORateLimitPerMin); err != nil {
+		return Config{}, err
+	}
+	if cfg.SSORateLimitPerMin < MinSSORateLimitPerMin || cfg.SSORateLimitPerMin > MaxSSORateLimitPerMin {
+		return Config{}, fmt.Errorf("SSO_RATE_LIMIT_PER_MIN must be between %d and %d", MinSSORateLimitPerMin, MaxSSORateLimitPerMin)
+	}
+	cfg.SSOScopes = parseSSOScopes(getEnvOrDefault("SSO_SCOPES", DefaultSSOScopes))
+	cfg.SSOAllowedGroups = parseCSVList(os.Getenv("SSO_ALLOWED_GROUPS"))
+
+	if cfg.SSODisableLocalLogin && !cfg.SSOEnabled {
+		return Config{}, fmt.Errorf("SSO_DISABLE_LOCAL_LOGIN=true requires SSO_ENABLED=true")
+	}
+	if cfg.SSOEnabled {
+		if cfg.SSOIssuerURL == "" {
+			return Config{}, fmt.Errorf("SSO_ISSUER_URL is required when SSO_ENABLED=true")
+		}
+		if err := validateEndpointURL(cfg.SSOIssuerURL); err != nil {
+			return Config{}, fmt.Errorf("invalid SSO_ISSUER_URL: %w", err)
+		}
+		if cfg.SSOClientID == "" {
+			return Config{}, fmt.Errorf("SSO_CLIENT_ID is required when SSO_ENABLED=true")
+		}
+		if cfg.SSORedirectURL == "" {
+			cfg.SSORedirectURL = cfg.AppOrigin + "/api/auth/sso/callback"
+		} else if err := validateEndpointURL(cfg.SSORedirectURL); err != nil {
+			return Config{}, fmt.Errorf("invalid SSO_REDIRECT_URL: %w", err)
+		}
 	}
 
 	return cfg, nil
@@ -285,4 +367,49 @@ func parseLogLevel(raw string) (slog.Level, error) {
 	default:
 		return slog.LevelInfo, fmt.Errorf("invalid LOG_LEVEL %q (expected debug, info, warn, or error)", raw)
 	}
+}
+
+func parseSSOScopes(raw string) []string {
+	fields := strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == ' ' || r == '\t' || r == '\n' || r == '\r'
+	})
+	seen := make(map[string]struct{}, len(fields)+1)
+	out := make([]string, 0, len(fields)+1)
+	hasOpenID := false
+	for _, f := range fields {
+		s := strings.TrimSpace(f)
+		if s == "" {
+			continue
+		}
+		if _, dup := seen[s]; dup {
+			continue
+		}
+		seen[s] = struct{}{}
+		if s == "openid" {
+			hasOpenID = true
+		}
+		out = append(out, s)
+	}
+	if !hasOpenID {
+		out = append([]string{"openid"}, out...)
+	}
+	return out
+}
+
+func parseCSVList(raw string) []string {
+	parts := strings.Split(raw, ",")
+	seen := make(map[string]struct{}, len(parts))
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		trimmed := strings.TrimSpace(p)
+		if trimmed == "" {
+			continue
+		}
+		if _, dup := seen[trimmed]; dup {
+			continue
+		}
+		seen[trimmed] = struct{}{}
+		out = append(out, trimmed)
+	}
+	return out
 }

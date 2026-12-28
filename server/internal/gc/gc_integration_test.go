@@ -180,12 +180,18 @@ func TestGCRetentionWatermarkAnd410GoneResync(t *testing.T) {
 	_, _ = pool.Exec(ctx, `INSERT INTO notifications (user_id, board_id, type, is_read, created_at) VALUES ($1, $2, 'board_invited', false, $3)`, ownerID, board.ID, unreadOld)
 	_, _ = pool.Exec(ctx, `INSERT INTO notifications (user_id, board_id, type, is_read, created_at) VALUES ($1, $2, 'board_invited', false, $3)`, ownerID, board.ID, unreadRecent)
 
+	_, _ = pool.Exec(ctx, `INSERT INTO sso_auth_states (state_hash, cookie_hash, nonce, code_verifier, redirect_to, expires_at) VALUES ('expired-state', 'c1', 'n1', 'v1', '/', $1)`, now.Add(-1*time.Hour))
+	_, _ = pool.Exec(ctx, `INSERT INTO sso_auth_states (state_hash, cookie_hash, nonce, code_verifier, redirect_to, expires_at) VALUES ('fresh-state', 'c2', 'n2', 'v2', '/', $1)`, now.Add(10*time.Minute))
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `TRUNCATE sso_auth_states`)
+	})
+
 	stats2, err := worker.RunOnce(ctx)
 	if err != nil {
 		t.Fatalf("RunOnce #2 error = %v", err)
 	}
-	if stats2.BoardsDeleted != 1 || stats2.ProjectsDeleted != 1 || stats2.NotificationsDeleted != 2 {
-		t.Fatalf("expected boards=1 projects=1 notifications=2 deleted, got %+v", stats2)
+	if stats2.BoardsDeleted != 1 || stats2.ProjectsDeleted != 1 || stats2.NotificationsDeleted != 2 || stats2.SSOStatesDeleted != 1 {
+		t.Fatalf("expected boards=1 projects=1 notifications=2 ssoStates=1 deleted, got %+v", stats2)
 	}
 	var remainingNotifs int
 	_ = pool.QueryRow(ctx, `SELECT COUNT(*) FROM notifications WHERE user_id = $1`, ownerID).Scan(&remainingNotifs)

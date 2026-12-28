@@ -25,6 +25,9 @@ const (
 	SessionTouchInterval   = 15 * time.Minute
 	InviteTokenTTL         = 7 * 24 * time.Hour
 	PasswordResetTokenTTL  = 1 * time.Hour
+	SSOStateTTL            = 10 * time.Minute
+	AuthMethodPassword     = "password"
+	AuthMethodSSO          = "sso"
 	bootstrapAdvisoryLock  = int64(789456123001)
 	maxNameLength          = 120
 	maxEmailLength         = 254
@@ -48,19 +51,50 @@ var (
 	ErrSessionNotFound            = errors.New("session not found")
 	ErrCannotRevokeCurrentSession = errors.New("cannot revoke current session; use logout instead")
 	ErrSamePassword               = errors.New("new password must be different from current password")
+	ErrLocalLoginDisabled         = errors.New("local email/password authentication is disabled")
+	ErrPasswordNotSet             = errors.New("account uses single sign-on and has no local password")
+	ErrNotInitialized             = errors.New("instance has not been initialized yet")
+	ErrInvalidSSOState            = errors.New("invalid or expired SSO state")
+	ErrSSOEmailUnverified         = errors.New("SSO provider did not verify email address")
+	ErrSSOAccountLinkDisabled     = errors.New("automatic SSO email linking is disabled")
+	ErrSSOSignupDisabled          = errors.New("SSO auto-registration is disabled and no invite was found")
+	ErrSSOGroupForbidden          = errors.New("user is not a member of an allowed SSO group")
+	ErrUserDeactivated            = errors.New("account is deactivated")
 )
 
 // SessionPrincipal represents the authenticated user and active session from cookie validation.
 type SessionPrincipal struct {
-	SessionID uuid.UUID
-	User      model.User
+	SessionID  uuid.UUID
+	AuthMethod string
+	User       model.User
 }
 
-// AuthStatus summarizes instance initialization and current authentication state.
+// SSOStatus advertises public SSO login metadata to the SPA without leaking secrets.
+type SSOStatus struct {
+	Enabled     bool   `json:"enabled"`
+	DisplayName string `json:"displayName,omitempty"`
+	LoginURL    string `json:"loginUrl,omitempty"`
+}
+
+// SSOOptions configures how auth.Service integrates with an external OIDC provider.
+type SSOOptions struct {
+	Enabled              bool
+	DisplayName          string
+	AutoRegister         bool
+	AutoLinkByEmail      bool
+	RequireVerifiedEmail bool
+	DisableLocalLogin    bool
+	AllowedGroups        []string
+	AdminGroup           string
+}
+
+// AuthStatus summarizes instance initialization, SSO configuration, and current authentication state.
 type AuthStatus struct {
-	Initialized     bool        `json:"initialized"`
-	AllowOpenSignup bool        `json:"allowOpenSignup"`
-	CurrentUser     *model.User `json:"currentUser,omitempty"`
+	Initialized       bool        `json:"initialized"`
+	AllowOpenSignup   bool        `json:"allowOpenSignup"`
+	LocalLoginEnabled bool        `json:"localLoginEnabled"`
+	SSO               SSOStatus   `json:"sso"`
+	CurrentUser       *model.User `json:"currentUser,omitempty"`
 }
 
 // AuthResult bundles an authenticated user with a freshly issued opaque session cookie token.
@@ -91,6 +125,7 @@ type Service struct {
 	pool            *pgxpool.Pool
 	appOrigin       string
 	allowOpenSignup bool
+	sso             SSOOptions
 	now             func() time.Time
 }
 
@@ -102,6 +137,12 @@ func NewService(pool *pgxpool.Pool, appOrigin string, allowOpenSignup bool) *Ser
 		allowOpenSignup: allowOpenSignup,
 		now:             func() time.Time { return time.Now().UTC() },
 	}
+}
+
+// WithSSOOptions configures OIDC SSO policy on the auth Service and returns the receiver.
+func (s *Service) WithSSOOptions(opts SSOOptions) *Service {
+	s.sso = opts
+	return s
 }
 
 // NormalizeEmail trims whitespace, lowercases, and validates email syntax.
@@ -126,16 +167,28 @@ func NormalizeName(raw string) (string, error) {
 	return name, nil
 }
 
-// Status reports whether the instance has been bootstrapped and whether open signup is enabled.
+// Status reports whether the instance has been bootstrapped, SSO settings, and whether open signup is enabled.
 func (s *Service) Status(ctx context.Context, currentUser *model.User) (AuthStatus, error) {
 	var hasUser bool
 	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users LIMIT 1)`).Scan(&hasUser); err != nil {
 		return AuthStatus{}, fmt.Errorf("check users existence: %w", err)
 	}
+	localEnabled := !hasUser || !s.sso.DisableLocalLogin
+	ssoStatus := SSOStatus{Enabled: s.sso.Enabled}
+	if s.sso.Enabled {
+		display := strings.TrimSpace(s.sso.DisplayName)
+		if display == "" {
+			display = "SSO"
+		}
+		ssoStatus.DisplayName = display
+		ssoStatus.LoginURL = "/api/auth/sso/login"
+	}
 	return AuthStatus{
-		Initialized:     hasUser,
-		AllowOpenSignup: s.allowOpenSignup,
-		CurrentUser:     currentUser,
+		Initialized:       hasUser,
+		AllowOpenSignup:   s.allowOpenSignup && localEnabled,
+		LocalLoginEnabled: localEnabled,
+		SSO:               ssoStatus,
+		CurrentUser:       currentUser,
 	}, nil
 }
 
@@ -182,14 +235,14 @@ func (s *Service) BootstrapAdmin(ctx context.Context, rawEmail, rawName, passwor
 			return ErrAlreadyInitialized
 		}
 
-		user, err := insertUserWithPreferences(ctx, tx, email, name, passwordHash, true)
+		user, err := insertUserWithPreferences(ctx, tx, email, name, &passwordHash, true)
 		if err != nil {
 			return err
 		}
 		res.User = user
 
 		if issueSession {
-			sessID, token, exp, err := s.insertSessionTx(ctx, tx, user.ID, userAgent)
+			sessID, token, exp, err := s.insertSessionTx(ctx, tx, user.ID, userAgent, AuthMethodPassword)
 			if err != nil {
 				return err
 			}
@@ -208,6 +261,12 @@ func (s *Service) BootstrapAdmin(ctx context.Context, rawEmail, rawName, passwor
 // Login authenticates an email/password pair using timing-safe Argon2id verification
 // and issues a fresh opaque session token.
 func (s *Service) Login(ctx context.Context, rawEmail, password, userAgent string) (AuthResult, error) {
+	if disabled, err := s.isLocalLoginDisabled(ctx); err != nil {
+		return AuthResult{}, err
+	} else if disabled {
+		return AuthResult{}, ErrLocalLoginDisabled
+	}
+
 	email, err := NormalizeEmail(rawEmail)
 	if err != nil {
 		crypto.DummyVerifyPassword(password)
@@ -216,12 +275,15 @@ func (s *Service) Login(ctx context.Context, rawEmail, password, userAgent strin
 
 	var user model.User
 	err = s.pool.QueryRow(ctx, `
-		SELECT id, email, name, avatar_url, password_hash, is_admin, is_deactivated,
-		       password_changed_at, created_at, updated_at
-		FROM users
-		WHERE lower(email) = $1
+		SELECT u.id, u.email, u.name, u.avatar_url, u.password_hash,
+		       (u.password_hash IS NOT NULL) AS has_password,
+		       EXISTS (SELECT 1 FROM user_identities ui WHERE ui.user_id = u.id) AS sso_linked,
+		       u.is_admin, u.is_deactivated, u.password_changed_at, u.created_at, u.updated_at
+		FROM users u
+		WHERE lower(u.email) = $1
 	`, email).Scan(
 		&user.ID, &user.Email, &user.Name, &user.AvatarURL, &user.PasswordHash,
+		&user.HasPassword, &user.SSOLinked,
 		&user.IsAdmin, &user.IsDeactivated, &user.PasswordChangedAt, &user.CreatedAt, &user.UpdatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -232,14 +294,19 @@ func (s *Service) Login(ctx context.Context, rawEmail, password, userAgent strin
 		return AuthResult{}, fmt.Errorf("lookup user by email: %w", err)
 	}
 
-	ok, verifyErr := crypto.VerifyPassword(password, user.PasswordHash)
+	if user.PasswordHash == nil {
+		crypto.DummyVerifyPassword(password)
+		return AuthResult{}, ErrInvalidCredentials
+	}
+
+	ok, verifyErr := crypto.VerifyPassword(password, *user.PasswordHash)
 	if verifyErr != nil || !ok || user.IsDeactivated {
 		return AuthResult{}, ErrInvalidCredentials
 	}
 
 	var res AuthResult
 	err = db.WithTx(ctx, s.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-		sessID, token, exp, err := s.insertSessionTx(ctx, tx, user.ID, userAgent)
+		sessID, token, exp, err := s.insertSessionTx(ctx, tx, user.ID, userAgent, AuthMethodPassword)
 		if err != nil {
 			return err
 		}
@@ -269,6 +336,7 @@ func (s *Service) ValidateSession(ctx context.Context, rawToken string) (Session
 
 	var (
 		sessionID  uuid.UUID
+		authMethod string
 		lastSeenAt time.Time
 		expiresAt  time.Time
 		revokedAt  *time.Time
@@ -276,15 +344,20 @@ func (s *Service) ValidateSession(ctx context.Context, rawToken string) (Session
 	)
 
 	err := s.pool.QueryRow(ctx, `
-		SELECT s.id, s.last_seen_at, s.expires_at, s.revoked_at,
-		       u.id, u.email, u.name, u.avatar_url, u.is_admin, u.is_deactivated,
+		SELECT s.id, s.auth_method, s.last_seen_at, s.expires_at, s.revoked_at,
+		       u.id, u.email, u.name, u.avatar_url,
+		       (u.password_hash IS NOT NULL) AS has_password,
+		       EXISTS (SELECT 1 FROM user_identities ui WHERE ui.user_id = u.id) AS sso_linked,
+		       u.is_admin, u.is_deactivated,
 		       u.password_changed_at, u.created_at, u.updated_at
 		FROM user_sessions s
 		JOIN users u ON u.id = s.user_id
 		WHERE s.token_hash = $1
 	`, tokenHash).Scan(
-		&sessionID, &lastSeenAt, &expiresAt, &revokedAt,
-		&user.ID, &user.Email, &user.Name, &user.AvatarURL, &user.IsAdmin, &user.IsDeactivated,
+		&sessionID, &authMethod, &lastSeenAt, &expiresAt, &revokedAt,
+		&user.ID, &user.Email, &user.Name, &user.AvatarURL,
+		&user.HasPassword, &user.SSOLinked,
+		&user.IsAdmin, &user.IsDeactivated,
 		&user.PasswordChangedAt, &user.CreatedAt, &user.UpdatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -307,8 +380,9 @@ func (s *Service) ValidateSession(ctx context.Context, rawToken string) (Session
 	}
 
 	return SessionPrincipal{
-		SessionID: sessionID,
-		User:      user,
+		SessionID:  sessionID,
+		AuthMethod: authMethod,
+		User:       user,
 	}, nil
 }
 
@@ -367,6 +441,12 @@ func (s *Service) CreateInvite(ctx context.Context, adminUserID uuid.UUID, rawEm
 // Register creates a user account via a single-use invite token (or open signup if enabled)
 // and issues an initial authenticated session.
 func (s *Service) Register(ctx context.Context, inviteToken, rawEmail, rawName, password, userAgent string) (AuthResult, error) {
+	if disabled, err := s.isLocalLoginDisabled(ctx); err != nil {
+		return AuthResult{}, err
+	} else if disabled {
+		return AuthResult{}, ErrLocalLoginDisabled
+	}
+
 	name, err := NormalizeName(rawName)
 	if err != nil {
 		return AuthResult{}, err
@@ -453,12 +533,12 @@ func (s *Service) Register(ctx context.Context, inviteToken, rawEmail, rawName, 
 			targetEmail = strings.ToLower(tokenEmail)
 		}
 
-		user, err := insertUserWithPreferences(ctx, tx, targetEmail, name, passwordHash, false)
+		user, err := insertUserWithPreferences(ctx, tx, targetEmail, name, &passwordHash, false)
 		if err != nil {
 			return err
 		}
 
-		sessID, token, exp, err := s.insertSessionTx(ctx, tx, user.ID, userAgent)
+		sessID, token, exp, err := s.insertSessionTx(ctx, tx, user.ID, userAgent, AuthMethodPassword)
 		if err != nil {
 			return err
 		}
@@ -478,13 +558,23 @@ func (s *Service) Register(ctx context.Context, inviteToken, rawEmail, rawName, 
 
 // CreatePasswordResetLink generates a 1-hour single-use password reset link for targetUserID (admin only).
 func (s *Service) CreatePasswordResetLink(ctx context.Context, adminUserID, targetUserID uuid.UUID) (IssuedToken, error) {
-	var email string
-	err := s.pool.QueryRow(ctx, `SELECT email FROM users WHERE id = $1`, targetUserID).Scan(&email)
+	var (
+		email       string
+		hasPassword bool
+	)
+	err := s.pool.QueryRow(ctx, `
+		SELECT email, (password_hash IS NOT NULL)
+		FROM users
+		WHERE id = $1
+	`, targetUserID).Scan(&email, &hasPassword)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return IssuedToken{}, ErrUserNotFound
 	}
 	if err != nil {
 		return IssuedToken{}, fmt.Errorf("lookup target user: %w", err)
+	}
+	if !hasPassword {
+		return IssuedToken{}, ErrPasswordNotSet
 	}
 
 	plaintext, tokenHash, err := crypto.GenerateOpaqueToken()
@@ -512,6 +602,12 @@ func (s *Service) CreatePasswordResetLink(ctx context.Context, adminUserID, targ
 // ConfirmPasswordReset atomically consumes a single-use password_reset token, updates the user's password,
 // and revokes all existing sessions for that user.
 func (s *Service) ConfirmPasswordReset(ctx context.Context, rawToken, newPassword string) error {
+	if disabled, err := s.isLocalLoginDisabled(ctx); err != nil {
+		return err
+	} else if disabled {
+		return ErrLocalLoginDisabled
+	}
+
 	rawToken = strings.TrimSpace(rawToken)
 	if rawToken == "" {
 		return ErrInvalidToken
@@ -605,14 +701,18 @@ func (s *Service) SetUserDeactivated(ctx context.Context, adminUserID, targetUse
 	var user model.User
 	err := db.WithTx(ctx, s.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `
-			UPDATE users
+			UPDATE users u
 			SET is_deactivated = $1, updated_at = $2
-			WHERE id = $3
-			RETURNING id, email, name, avatar_url, is_admin, is_deactivated,
-			          password_changed_at, created_at, updated_at
+			WHERE u.id = $3
+			RETURNING u.id, u.email, u.name, u.avatar_url,
+			          (u.password_hash IS NOT NULL) AS has_password,
+			          EXISTS (SELECT 1 FROM user_identities ui WHERE ui.user_id = u.id) AS sso_linked,
+			          u.is_admin, u.is_deactivated,
+			          u.password_changed_at, u.created_at, u.updated_at
 		`, deactivated, now, targetUserID).Scan(
-			&user.ID, &user.Email, &user.Name, &user.AvatarURL, &user.IsAdmin,
-			&user.IsDeactivated, &user.PasswordChangedAt, &user.CreatedAt, &user.UpdatedAt,
+			&user.ID, &user.Email, &user.Name, &user.AvatarURL,
+			&user.HasPassword, &user.SSOLinked,
+			&user.IsAdmin, &user.IsDeactivated, &user.PasswordChangedAt, &user.CreatedAt, &user.UpdatedAt,
 		)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrUserNotFound
@@ -644,10 +744,13 @@ func (s *Service) SetUserDeactivated(ctx context.Context, adminUserID, targetUse
 // ListUsers returns all users ordered by creation time (admin only).
 func (s *Service) ListUsers(ctx context.Context) ([]model.User, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, email, name, avatar_url, is_admin, is_deactivated,
-		       password_changed_at, created_at, updated_at
-		FROM users
-		ORDER BY created_at ASC
+		SELECT u.id, u.email, u.name, u.avatar_url,
+		       (u.password_hash IS NOT NULL) AS has_password,
+		       EXISTS (SELECT 1 FROM user_identities ui WHERE ui.user_id = u.id) AS sso_linked,
+		       u.is_admin, u.is_deactivated,
+		       u.password_changed_at, u.created_at, u.updated_at
+		FROM users u
+		ORDER BY u.created_at ASC
 	`)
 	if err != nil {
 		return nil, fmt.Errorf("list users: %w", err)
@@ -658,8 +761,9 @@ func (s *Service) ListUsers(ctx context.Context) ([]model.User, error) {
 	for rows.Next() {
 		var u model.User
 		if err := rows.Scan(
-			&u.ID, &u.Email, &u.Name, &u.AvatarURL, &u.IsAdmin,
-			&u.IsDeactivated, &u.PasswordChangedAt, &u.CreatedAt, &u.UpdatedAt,
+			&u.ID, &u.Email, &u.Name, &u.AvatarURL,
+			&u.HasPassword, &u.SSOLinked,
+			&u.IsAdmin, &u.IsDeactivated, &u.PasswordChangedAt, &u.CreatedAt, &u.UpdatedAt,
 		); err != nil {
 			return nil, fmt.Errorf("scan user: %w", err)
 		}
@@ -733,14 +837,18 @@ func (s *Service) UpdateMyProfile(ctx context.Context, userID uuid.UUID, rawName
 	now := s.now()
 	var user model.User
 	err = s.pool.QueryRow(ctx, `
-		UPDATE users
+		UPDATE users u
 		SET name = $1, updated_at = $2
-		WHERE id = $3 AND is_deactivated = false
-		RETURNING id, email, name, avatar_url, is_admin, is_deactivated,
-		          password_changed_at, created_at, updated_at
+		WHERE u.id = $3 AND u.is_deactivated = false
+		RETURNING u.id, u.email, u.name, u.avatar_url,
+		          (u.password_hash IS NOT NULL) AS has_password,
+		          EXISTS (SELECT 1 FROM user_identities ui WHERE ui.user_id = u.id) AS sso_linked,
+		          u.is_admin, u.is_deactivated,
+		          u.password_changed_at, u.created_at, u.updated_at
 	`, name, now, userID).Scan(
-		&user.ID, &user.Email, &user.Name, &user.AvatarURL, &user.IsAdmin,
-		&user.IsDeactivated, &user.PasswordChangedAt, &user.CreatedAt, &user.UpdatedAt,
+		&user.ID, &user.Email, &user.Name, &user.AvatarURL,
+		&user.HasPassword, &user.SSOLinked,
+		&user.IsAdmin, &user.IsDeactivated, &user.PasswordChangedAt, &user.CreatedAt, &user.UpdatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return model.User{}, ErrUserNotFound
@@ -755,6 +863,12 @@ func (s *Service) UpdateMyProfile(ctx context.Context, userID uuid.UUID, rawName
 // rotates the current session's opaque cookie token in place (keeping the current
 // tab's WebSocket connected), and immediately revokes + WS-evicts all other sessions.
 func (s *Service) ChangeMyPassword(ctx context.Context, principal SessionPrincipal, currentPassword, newPassword, userAgent string) (AuthResult, int64, error) {
+	if disabled, err := s.isLocalLoginDisabled(ctx); err != nil {
+		return AuthResult{}, 0, err
+	} else if disabled {
+		return AuthResult{}, 0, ErrLocalLoginDisabled
+	}
+
 	if err := crypto.ValidatePassword(newPassword); err != nil {
 		return AuthResult{}, 0, err
 	}
@@ -765,7 +879,7 @@ func (s *Service) ChangeMyPassword(ctx context.Context, principal SessionPrincip
 		return AuthResult{}, 0, ErrSamePassword
 	}
 
-	var storedHash string
+	var storedHash *string
 	var isDeactivated bool
 	err := s.pool.QueryRow(ctx, `
 		SELECT password_hash, is_deactivated
@@ -778,8 +892,11 @@ func (s *Service) ChangeMyPassword(ctx context.Context, principal SessionPrincip
 	if err != nil {
 		return AuthResult{}, 0, fmt.Errorf("lookup password hash: %w", err)
 	}
+	if storedHash == nil {
+		return AuthResult{}, 0, ErrPasswordNotSet
+	}
 
-	ok, verifyErr := crypto.VerifyPassword(currentPassword, storedHash)
+	ok, verifyErr := crypto.VerifyPassword(currentPassword, *storedHash)
 	if verifyErr != nil || !ok {
 		return AuthResult{}, 0, ErrInvalidCredentials
 	}
@@ -811,14 +928,18 @@ func (s *Service) ChangeMyPassword(ctx context.Context, principal SessionPrincip
 	err = db.WithTx(ctx, s.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		var user model.User
 		if err := tx.QueryRow(ctx, `
-			UPDATE users
+			UPDATE users u
 			SET password_hash = $1, password_changed_at = $2, updated_at = $2
-			WHERE id = $3 AND is_deactivated = false
-			RETURNING id, email, name, avatar_url, is_admin, is_deactivated,
-			          password_changed_at, created_at, updated_at
+			WHERE u.id = $3 AND u.is_deactivated = false
+			RETURNING u.id, u.email, u.name, u.avatar_url,
+			          (u.password_hash IS NOT NULL) AS has_password,
+			          EXISTS (SELECT 1 FROM user_identities ui WHERE ui.user_id = u.id) AS sso_linked,
+			          u.is_admin, u.is_deactivated,
+			          u.password_changed_at, u.created_at, u.updated_at
 		`, newHash, now, principal.User.ID).Scan(
-			&user.ID, &user.Email, &user.Name, &user.AvatarURL, &user.IsAdmin,
-			&user.IsDeactivated, &user.PasswordChangedAt, &user.CreatedAt, &user.UpdatedAt,
+			&user.ID, &user.Email, &user.Name, &user.AvatarURL,
+			&user.HasPassword, &user.SSOLinked,
+			&user.IsAdmin, &user.IsDeactivated, &user.PasswordChangedAt, &user.CreatedAt, &user.UpdatedAt,
 		); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrUnauthorized
@@ -946,13 +1067,27 @@ func (s *Service) RevokeOtherUserSessions(ctx context.Context, principal Session
 	return revoked, err
 }
 
-func (s *Service) insertSessionTx(ctx context.Context, tx pgx.Tx, userID uuid.UUID, userAgent string) (uuid.UUID, string, time.Time, error) {
+func (s *Service) isLocalLoginDisabled(ctx context.Context) (bool, error) {
+	if !s.sso.DisableLocalLogin {
+		return false, nil
+	}
+	var hasUser bool
+	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users LIMIT 1)`).Scan(&hasUser); err != nil {
+		return false, fmt.Errorf("check users existence: %w", err)
+	}
+	return hasUser, nil
+}
+
+func (s *Service) insertSessionTx(ctx context.Context, tx pgx.Tx, userID uuid.UUID, userAgent, authMethod string) (uuid.UUID, string, time.Time, error) {
 	plaintext, tokenHash, err := crypto.GenerateOpaqueToken()
 	if err != nil {
 		return uuid.Nil, "", time.Time{}, err
 	}
 	now := s.now()
 	expiresAt := now.Add(SessionAbsoluteTTL)
+	if authMethod != AuthMethodSSO {
+		authMethod = AuthMethodPassword
+	}
 
 	var ua *string
 	trimmedUA := strings.TrimSpace(userAgent)
@@ -965,10 +1100,10 @@ func (s *Service) insertSessionTx(ctx context.Context, tx pgx.Tx, userID uuid.UU
 
 	var sessionID uuid.UUID
 	err = tx.QueryRow(ctx, `
-		INSERT INTO user_sessions (user_id, token_hash, user_agent, last_seen_at, expires_at, created_at)
-		VALUES ($1, $2, $3, $4, $5, $4)
+		INSERT INTO user_sessions (user_id, token_hash, user_agent, auth_method, last_seen_at, expires_at, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $5)
 		RETURNING id
-	`, userID, tokenHash, ua, now, expiresAt).Scan(&sessionID)
+	`, userID, tokenHash, ua, authMethod, now, expiresAt).Scan(&sessionID)
 	if err != nil {
 		return uuid.Nil, "", time.Time{}, fmt.Errorf("insert user session: %w", err)
 	}
@@ -976,15 +1111,15 @@ func (s *Service) insertSessionTx(ctx context.Context, tx pgx.Tx, userID uuid.UU
 	return sessionID, plaintext, expiresAt, nil
 }
 
-func insertUserWithPreferences(ctx context.Context, tx pgx.Tx, email, name, passwordHash string, isAdmin bool) (model.User, error) {
+func insertUserWithPreferences(ctx context.Context, tx pgx.Tx, email, name string, passwordHash *string, isAdmin bool) (model.User, error) {
 	var user model.User
 	err := tx.QueryRow(ctx, `
 		INSERT INTO users (email, name, password_hash, is_admin)
 		VALUES ($1, $2, $3, $4)
-		RETURNING id, email, name, avatar_url, is_admin, is_deactivated,
+		RETURNING id, email, name, avatar_url, (password_hash IS NOT NULL), is_admin, is_deactivated,
 		          password_changed_at, created_at, updated_at
 	`, email, name, passwordHash, isAdmin).Scan(
-		&user.ID, &user.Email, &user.Name, &user.AvatarURL, &user.IsAdmin,
+		&user.ID, &user.Email, &user.Name, &user.AvatarURL, &user.HasPassword, &user.IsAdmin,
 		&user.IsDeactivated, &user.PasswordChangedAt, &user.CreatedAt, &user.UpdatedAt,
 	)
 	if err != nil {

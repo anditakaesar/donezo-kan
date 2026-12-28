@@ -14,11 +14,6 @@ kanban.example.com {
 	@blocked path /metrics
 	respond @blocked 403
 
-	# Enforce defense-in-depth request body cap above API limits (ops max 128 KB)
-	request_body {
-		max_size 1MB
-	}
-
 	# Strip server fingerprint; Go SecurityHeadersMiddleware emits HSTS (2y), CSP, Permissions-Policy, and route-aware Referrer-Policy.
 	header {
 		-Server
@@ -26,8 +21,30 @@ kanban.example.com {
 
 	# Reverse proxy HTTP API, WebSocket (/ws), and embedded SPA to the single Go binary.
 	# Preserves Host, Origin, and X-Forwarded-* headers for strict CSRF & WS Origin checks.
-	reverse_proxy 127.0.0.1:8080 {
-		flush_interval -1
-		header_up X-Real-IP {remote_host}
+	@attachment_uploads {
+		method POST
+		path /api/boards/*/cards/*/attachments
+	}
+	handle @attachment_uploads {
+		# Matches default ATTACHMENT_MAX_BYTES (25 MiB) + 2 MiB multipart framing overhead.
+		# Increase this limit if you raise ATTACHMENT_MAX_BYTES above 25 MiB.
+		request_body {
+			max_size 27MB
+		}
+		reverse_proxy 127.0.0.1:8080 {
+			flush_interval -1
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
+	handle {
+		# Enforce defense-in-depth request body cap above standard API limits (ops max 128 KB)
+		request_body {
+			max_size 1MB
+		}
+		reverse_proxy 127.0.0.1:8080 {
+			flush_interval -1
+			header_up X-Real-IP {remote_host}
+		}
 	}
 }

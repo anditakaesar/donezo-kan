@@ -139,8 +139,8 @@ export class ApiClient {
     return this.request<{ user: User }>('POST', '/api/auth/login', input);
   }
 
-  logout(): Promise<{ ok: boolean }> {
-    return this.request<{ ok: boolean }>('POST', '/api/auth/logout');
+  logout(): Promise<{ ok: boolean; logoutRedirectUrl?: string }> {
+    return this.request<{ ok: boolean; logoutRedirectUrl?: string }>('POST', '/api/auth/logout');
   }
 
   register(input: {

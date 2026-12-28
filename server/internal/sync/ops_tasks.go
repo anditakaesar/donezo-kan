@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -111,6 +112,23 @@ func handleTaskListUpdated(ctx context.Context, tx pgx.Tx, oc opContext, raw jso
 		return opOutcome{}, err
 	}
 
+	cardID, alreadyDeleted, found, err := peekTaskListCardID(ctx, tx, oc.boardID, p.TaskListID)
+	if err != nil {
+		return opOutcome{}, err
+	}
+	if !found {
+		return opOutcome{won: false, reason: ReasonEntityDeleted}, nil
+	}
+	if !alreadyDeleted {
+		cardActive, err := ensureCardActiveShareLock(ctx, tx, oc.boardID, cardID)
+		if err != nil {
+			return opOutcome{}, err
+		}
+		if !cardActive {
+			return opOutcome{won: false, reason: ReasonParentDeleted}, nil
+		}
+	}
+
 	cur, _, nHLC, exists, err := scanTaskListRawForUpdate(ctx, tx, oc.boardID, p.TaskListID)
 	if err != nil {
 		return opOutcome{}, err
@@ -156,6 +174,23 @@ func handleTaskListMoved(ctx context.Context, tx pgx.Tx, oc opContext, raw json.
 	}
 	if p.TaskListID == uuid.Nil || !IsValidPosition(p.Position) {
 		return opOutcome{}, fmt.Errorf("%w: taskListId and positive position are required", ErrInvalidPayload)
+	}
+
+	cardID, alreadyDeleted, found, err := peekTaskListCardID(ctx, tx, oc.boardID, p.TaskListID)
+	if err != nil {
+		return opOutcome{}, err
+	}
+	if !found {
+		return opOutcome{won: false, reason: ReasonEntityDeleted}, nil
+	}
+	if !alreadyDeleted {
+		cardActive, err := ensureCardActiveShareLock(ctx, tx, oc.boardID, cardID)
+		if err != nil {
+			return opOutcome{}, err
+		}
+		if !cardActive {
+			return opOutcome{won: false, reason: ReasonParentDeleted}, nil
+		}
 	}
 
 	cur, pHLC, _, exists, err := scanTaskListRawForUpdate(ctx, tx, oc.boardID, p.TaskListID)
@@ -208,6 +243,23 @@ func handleTaskListDeleted(ctx context.Context, tx pgx.Tx, oc opContext, raw jso
 	}
 	if p.TaskListID == uuid.Nil {
 		return opOutcome{}, fmt.Errorf("%w: taskListId is required", ErrInvalidPayload)
+	}
+
+	cardID, alreadyDeleted, found, err := peekTaskListCardID(ctx, tx, oc.boardID, p.TaskListID)
+	if err != nil {
+		return opOutcome{}, err
+	}
+	if !found {
+		return opOutcome{won: false, reason: ReasonEntityDeleted}, nil
+	}
+	if !alreadyDeleted {
+		cardActive, err := ensureCardActiveShareLock(ctx, tx, oc.boardID, cardID)
+		if err != nil {
+			return opOutcome{}, err
+		}
+		if !cardActive {
+			return opOutcome{won: false, reason: ReasonParentDeleted}, nil
+		}
 	}
 
 	cur, _, _, exists, err := scanTaskListRawForUpdate(ctx, tx, oc.boardID, p.TaskListID)
@@ -396,6 +448,23 @@ func handleTaskUpdated(ctx context.Context, tx pgx.Tx, oc opContext, raw json.Ra
 		return opOutcome{}, err
 	}
 
+	currentTaskListID, alreadyDeleted, found, err := peekTaskParentListID(ctx, tx, oc.boardID, p.TaskID)
+	if err != nil {
+		return opOutcome{}, err
+	}
+	if !found {
+		return opOutcome{won: false, reason: ReasonEntityDeleted}, nil
+	}
+	if !alreadyDeleted {
+		_, _, parentActive, err := ensureTaskListAndCardActiveShareLock(ctx, tx, oc.boardID, currentTaskListID)
+		if err != nil {
+			return opOutcome{}, err
+		}
+		if !parentActive {
+			return opOutcome{won: false, reason: ReasonParentDeleted}, nil
+		}
+	}
+
 	cur, _, nHLC, cHLC, aHLC, exists, err := scanTaskRawForUpdate(ctx, tx, oc.boardID, p.TaskID)
 	if err != nil {
 		return opOutcome{}, err
@@ -405,6 +474,15 @@ func handleTaskUpdated(ctx context.Context, tx pgx.Tx, oc opContext, raw json.Ra
 	}
 	if cur.DeletedAt != nil {
 		return opOutcome{won: false, reason: ReasonEntityDeleted, currentEntity: cur}, nil
+	}
+	if cur.TaskListID != currentTaskListID {
+		_, _, movedParentActive, err := ensureTaskListAndCardActiveShareLock(ctx, tx, oc.boardID, cur.TaskListID)
+		if err != nil {
+			return opOutcome{}, err
+		}
+		if !movedParentActive {
+			return opOutcome{won: false, reason: ReasonParentDeleted}, nil
+		}
 	}
 
 	prevCompleted := cur.IsCompleted
@@ -502,16 +580,37 @@ func handleTaskMoved(ctx context.Context, tx pgx.Tx, oc opContext, raw json.RawM
 		return opOutcome{}, fmt.Errorf("%w: taskId and positive position are required", ErrInvalidPayload)
 	}
 
-	if p.TaskListID != nil {
-		if *p.TaskListID == uuid.Nil {
-			return opOutcome{}, fmt.Errorf("%w: invalid taskListId", ErrInvalidPayload)
+	if p.TaskListID != nil && *p.TaskListID == uuid.Nil {
+		return opOutcome{}, fmt.Errorf("%w: invalid taskListId", ErrInvalidPayload)
+	}
+
+	currentTaskListID, alreadyDeleted, found, err := peekTaskParentListID(ctx, tx, oc.boardID, p.TaskID)
+	if err != nil {
+		return opOutcome{}, err
+	}
+	if !found {
+		return opOutcome{won: false, reason: ReasonEntityDeleted}, nil
+	}
+
+	if !alreadyDeleted {
+		// Share-lock source (and optional target) task list + parent card in canonical UUID order
+		// so archived/deleted cards are blocked and opposite concurrent moves cannot deadlock.
+		listsToLock := []uuid.UUID{currentTaskListID}
+		if p.TaskListID != nil && *p.TaskListID != currentTaskListID {
+			if bytes.Compare((*p.TaskListID)[:], currentTaskListID[:]) < 0 {
+				listsToLock = []uuid.UUID{*p.TaskListID, currentTaskListID}
+			} else {
+				listsToLock = append(listsToLock, *p.TaskListID)
+			}
 		}
-		_, _, parentActive, err := ensureTaskListAndCardActiveShareLock(ctx, tx, oc.boardID, *p.TaskListID)
-		if err != nil {
-			return opOutcome{}, err
-		}
-		if !parentActive {
-			return opOutcome{won: false, reason: ReasonParentDeleted}, nil
+		for _, tlID := range listsToLock {
+			_, _, parentActive, err := ensureTaskListAndCardActiveShareLock(ctx, tx, oc.boardID, tlID)
+			if err != nil {
+				return opOutcome{}, err
+			}
+			if !parentActive {
+				return opOutcome{won: false, reason: ReasonParentDeleted}, nil
+			}
 		}
 	}
 
@@ -524,6 +623,15 @@ func handleTaskMoved(ctx context.Context, tx pgx.Tx, oc opContext, raw json.RawM
 	}
 	if cur.DeletedAt != nil {
 		return opOutcome{won: false, reason: ReasonEntityDeleted, currentEntity: cur}, nil
+	}
+	if cur.TaskListID != currentTaskListID && (p.TaskListID == nil || cur.TaskListID != *p.TaskListID) {
+		_, _, movedParentActive, err := ensureTaskListAndCardActiveShareLock(ctx, tx, oc.boardID, cur.TaskListID)
+		if err != nil {
+			return opOutcome{}, err
+		}
+		if !movedParentActive {
+			return opOutcome{won: false, reason: ReasonParentDeleted}, nil
+		}
 	}
 	if !hlc.Wins(oc.packedHLC, oc.actorID, pHLC, cur.PlacementActorID) {
 		return opOutcome{won: false, reason: ReasonLWWStale, currentEntity: cur}, nil
@@ -571,6 +679,23 @@ func handleTaskDeleted(ctx context.Context, tx pgx.Tx, oc opContext, raw json.Ra
 		return opOutcome{}, fmt.Errorf("%w: taskId is required", ErrInvalidPayload)
 	}
 
+	currentTaskListID, alreadyDeleted, found, err := peekTaskParentListID(ctx, tx, oc.boardID, p.TaskID)
+	if err != nil {
+		return opOutcome{}, err
+	}
+	if !found {
+		return opOutcome{won: false, reason: ReasonEntityDeleted}, nil
+	}
+	if !alreadyDeleted {
+		_, _, parentActive, err := ensureTaskListAndCardActiveShareLock(ctx, tx, oc.boardID, currentTaskListID)
+		if err != nil {
+			return opOutcome{}, err
+		}
+		if !parentActive {
+			return opOutcome{won: false, reason: ReasonParentDeleted}, nil
+		}
+	}
+
 	cur, _, _, _, _, exists, err := scanTaskRawForUpdate(ctx, tx, oc.boardID, p.TaskID)
 	if err != nil {
 		return opOutcome{}, err
@@ -580,6 +705,15 @@ func handleTaskDeleted(ctx context.Context, tx pgx.Tx, oc opContext, raw json.Ra
 	}
 	if cur.DeletedAt != nil {
 		return opOutcome{won: false, reason: ReasonEntityDeleted, currentEntity: cur}, nil
+	}
+	if cur.TaskListID != currentTaskListID {
+		_, _, movedParentActive, err := ensureTaskListAndCardActiveShareLock(ctx, tx, oc.boardID, cur.TaskListID)
+		if err != nil {
+			return opOutcome{}, err
+		}
+		if !movedParentActive {
+			return opOutcome{won: false, reason: ReasonParentDeleted}, nil
+		}
 	}
 
 	if err := tx.QueryRow(ctx, `
@@ -723,6 +857,36 @@ func validateTaskOptionalRefs(ctx context.Context, tx pgx.Tx, boardID uuid.UUID,
 		}
 	}
 	return nil
+}
+
+func peekTaskListCardID(ctx context.Context, tx pgx.Tx, boardID, taskListID uuid.UUID) (uuid.UUID, bool, bool, error) {
+	var cardID uuid.UUID
+	var deletedAt *time.Time
+	err := tx.QueryRow(ctx, `
+		SELECT card_id, deleted_at FROM task_lists WHERE id = $1 AND board_id = $2
+	`, taskListID, boardID).Scan(&cardID, &deletedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, false, false, nil
+	}
+	if err != nil {
+		return uuid.Nil, false, false, fmt.Errorf("peek task_list card_id: %w", err)
+	}
+	return cardID, deletedAt != nil, true, nil
+}
+
+func peekTaskParentListID(ctx context.Context, tx pgx.Tx, boardID, taskID uuid.UUID) (uuid.UUID, bool, bool, error) {
+	var taskListID uuid.UUID
+	var deletedAt *time.Time
+	err := tx.QueryRow(ctx, `
+		SELECT task_list_id, deleted_at FROM tasks WHERE id = $1 AND board_id = $2
+	`, taskID, boardID).Scan(&taskListID, &deletedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, false, false, nil
+	}
+	if err != nil {
+		return uuid.Nil, false, false, fmt.Errorf("peek task parent task_list_id: %w", err)
+	}
+	return taskListID, deletedAt != nil, true, nil
 }
 
 func ensureTaskListAndCardActiveShareLock(ctx context.Context, tx pgx.Tx, boardID, taskListID uuid.UUID) (uuid.UUID, string, bool, error) {

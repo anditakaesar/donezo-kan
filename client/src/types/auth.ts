@@ -6,6 +6,8 @@ export interface User {
   email: string;
   name: string;
   avatarUrl?: string | null;
+  hasPassword: boolean;
+  ssoLinked: boolean;
   isAdmin: boolean;
   isDeactivated: boolean;
   passwordChangedAt: string;
@@ -36,9 +38,17 @@ export interface UserSessionSummary {
   expiresAt: string;
 }
 
+export interface SSOStatus {
+  enabled: boolean;
+  displayName?: string;
+  loginUrl?: string;
+}
+
 export interface AuthStatus {
   initialized: boolean;
   allowOpenSignup: boolean;
+  localLoginEnabled: boolean;
+  sso: SSOStatus;
   currentUser?: User | null;
 }
 

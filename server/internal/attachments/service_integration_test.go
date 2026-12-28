@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -103,7 +104,9 @@ func TestAttachmentServiceLifecycleRBACArchiveAndCascade(t *testing.T) {
 		}
 	}
 
-	store, err := storage.NewLocalStore(t.TempDir())
+	storageDir := t.TempDir()
+	tempDir := filepath.Join(storageDir, ".tmp")
+	store, err := storage.NewLocalStore(storageDir)
 	if err != nil {
 		t.Fatalf("NewLocalStore: %v", err)
 	}
@@ -111,6 +114,7 @@ func TestAttachmentServiceLifecycleRBACArchiveAndCascade(t *testing.T) {
 		MaxFileSizeBytes:      1024 * 1024,
 		MaxAttachmentsPerCard: 2,
 		S3PresignTTL:          5 * time.Minute,
+		TempDir:               tempDir,
 	}, slog.New(slog.NewJSONHandler(io.Discard, nil)))
 
 	pngBytes := []byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x01, 0x02}
@@ -140,6 +144,15 @@ func TestAttachmentServiceLifecycleRBACArchiveAndCascade(t *testing.T) {
 	}
 	if att2.IsImage || att2.MimeType != "application/pdf" {
 		t.Fatalf("unexpected att2: %+v", att2)
+	}
+
+	// Verify upload staging used local .tmp dir and cleaned up temporary files.
+	entries, err := os.ReadDir(tempDir)
+	if err != nil {
+		t.Fatalf("ReadDir(%s): %v", tempDir, err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("expected staging dir %s to be empty after uploads, found %d entries", tempDir, len(entries))
 	}
 
 	// Per-card cap (2) enforced.

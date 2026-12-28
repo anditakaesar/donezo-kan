@@ -1,9 +1,50 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { ArrowRight, CheckCircle2, KeyRound, ShieldCheck } from 'lucide-react';
+import { ArrowRight, CheckCircle2, KeyRound, LogIn, ShieldCheck } from 'lucide-react';
 import { ApiError, defaultApiClient } from '../../api/client';
-import type { User } from '../../types/auth';
-import { navigate } from '../../ui/router';
+import type { SSOStatus, User } from '../../types/auth';
+import { navigate, sanitizeNextPath } from '../../ui/router';
 import { BrandLogo } from '../ui/Primitives';
+
+const SSO_ERROR_MESSAGES: Record<string, string> = {
+  access_denied: 'Single Sign-On was cancelled or denied by the identity provider.',
+  state_invalid: 'Your Single Sign-On session expired or was invalid. Please try again.',
+  email_unverified: 'Your identity provider did not verify your email address.',
+  account_link_disabled:
+    'An account with this email already exists, and automatic SSO email linking is disabled.',
+  signup_disabled:
+    'No Donezo account or invite exists for your SSO email. Contact your workspace administrator.',
+  group_forbidden: 'Your SSO account is not a member of an authorized group for this instance.',
+  user_deactivated: 'Your account has been deactivated. Contact your workspace administrator.',
+  not_initialized: 'This Donezo instance must be initialized before signing in with SSO.',
+  invalid_email: 'Your identity provider did not supply a valid email address.',
+  rate_limited:
+    'Too many Single Sign-On attempts from your network. Please wait a minute and try again.',
+  provider_error: 'Unable to complete Single Sign-On with the identity provider. Please try again.',
+};
+
+export function formatSSOError(code: string): string | null {
+  const trimmed = code.trim();
+  if (!trimmed) return null;
+  return SSO_ERROR_MESSAGES[trimmed] ?? SSO_ERROR_MESSAGES.provider_error;
+}
+
+export function buildSSOLoginHref(
+  sso: SSOStatus,
+  options?: { next?: string; loginHint?: string },
+): string {
+  const base = sso.loginUrl || '/api/auth/sso/login';
+  const params = new URLSearchParams();
+  const next = sanitizeNextPath(options?.next);
+  if (next !== '/') {
+    params.set('next', next);
+  }
+  const hint = options?.loginHint?.trim();
+  if (hint) {
+    params.set('login_hint', hint);
+  }
+  const qs = params.toString();
+  return qs ? `${base}?${qs}` : base;
+}
 
 function AuthBackdrop({ children }: { children: ReactNode }) {
   return (
@@ -199,15 +240,42 @@ export function FirstRunSetupPage({ onAuthenticated }: { onAuthenticated: (user:
 
 export function LoginPage({
   allowOpenSignup,
+  localLoginEnabled,
+  sso,
+  ssoError,
+  nextPath,
   onAuthenticated,
 }: {
   allowOpenSignup: boolean;
+  localLoginEnabled: boolean;
+  sso: SSOStatus;
+  ssoError: string;
+  nextPath: string;
   onAuthenticated: (user: User) => void;
 }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(() => formatSSOError(ssoError));
   const [submitting, setSubmitting] = useState(false);
+
+  // Latch sso_error into component state and strip it from the address bar cleanly.
+  useEffect(() => {
+    const mapped = formatSSOError(ssoError);
+    if (mapped) {
+      setError(mapped);
+    }
+    if (typeof window !== 'undefined' && window.location.search.includes('sso_error=')) {
+      const params = new URLSearchParams(window.location.search);
+      params.delete('sso_error');
+      const qs = params.toString();
+      window.history.replaceState(null, '', qs ? `${window.location.pathname}?${qs}` : window.location.pathname);
+    }
+  }, [ssoError]);
+
+  const ssoEnabled = sso.enabled;
+  const ssoLabel = sso.displayName?.trim() || 'SSO';
+  const showLocalForm = localLoginEnabled || !ssoEnabled;
+  const safeNext = sanitizeNextPath(nextPath);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -216,12 +284,16 @@ export function LoginPage({
     try {
       const { user } = await defaultApiClient.login({ email, password });
       onAuthenticated(user);
-      navigate('/', { replace: true });
+      navigate(safeNext, { replace: true });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Unable to sign in. Please try again.');
     } finally {
       setSubmitting(false);
     }
+  }
+
+  function handleSSOLogin() {
+    window.location.assign(buildSSOLoginHref(sso, { next: safeNext }));
   }
 
   return (
@@ -231,7 +303,9 @@ export function LoginPage({
         <span className="mt-2 text-sm font-bold text-text-primary">Donezo</span>
         <h1 className="mt-1.5 text-2xl font-bold text-text-primary">Sign in to Donezo</h1>
         <p className="mt-1 text-xs text-text-secondary">
-          Enter your email and password to access your workspaces.
+          {showLocalForm
+            ? 'Enter your credentials or use Single Sign-On to access your workspaces.'
+            : `Use ${ssoLabel} to access your workspaces.`}
         </p>
       </div>
 
@@ -241,44 +315,71 @@ export function LoginPage({
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="space-y-4">
-        <div>
-          <label htmlFor="login-email" className="block text-xs font-medium text-text-secondary mb-1.5">
-            Email
-          </label>
-          <input
-            id="login-email"
-            type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="you@example.com"
-            autoComplete="email"
-            required
-            className="w-full h-10 border border-border-light bg-white px-3 text-sm text-text-primary placeholder:text-text-muted focus:border-brand-action focus:outline-none focus:ring-2 focus:ring-brand-action/20 shadow-block-xs"
-          />
-        </div>
-
-        <PasswordInput
-          id="login-password"
-          label="Password"
-          value={password}
-          onChange={setPassword}
-          placeholder="••••••••••••"
-          autoComplete="current-password"
-        />
-
+      {ssoEnabled && (
         <button
-          type="submit"
-          disabled={submitting}
-          className="w-full h-10 inline-flex items-center justify-center gap-2 bg-brand-primary border border-brand-primary-hover px-4 text-sm font-medium text-white hover:bg-brand-primary-hover disabled:opacity-60 transition-colors cursor-pointer shadow-block-sm"
+          type="button"
+          onClick={handleSSOLogin}
+          className={`w-full h-10 inline-flex items-center justify-center gap-2 px-4 text-sm font-medium transition-colors cursor-pointer shadow-block-sm ${
+            showLocalForm
+              ? 'bg-white border border-border-medium text-text-primary hover:bg-surface-hover'
+              : 'bg-brand-primary border border-brand-primary-hover text-white hover:bg-brand-primary-hover'
+          }`}
         >
-          {submitting ? 'Signing in...' : 'Sign in'}
-          <ArrowRight className="h-4 w-4" />
+          <LogIn className="h-4 w-4" />
+          Continue with {ssoLabel}
         </button>
-      </form>
+      )}
+
+      {ssoEnabled && showLocalForm && (
+        <div className="my-5 flex items-center gap-3" aria-hidden="true">
+          <div className="h-px flex-1 bg-border-light" />
+          <span className="text-[11px] font-medium uppercase tracking-wider text-text-muted">
+            or continue with email
+          </span>
+          <div className="h-px flex-1 bg-border-light" />
+        </div>
+      )}
+
+      {showLocalForm && (
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div>
+            <label htmlFor="login-email" className="block text-xs font-medium text-text-secondary mb-1.5">
+              Email
+            </label>
+            <input
+              id="login-email"
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="you@example.com"
+              autoComplete="email"
+              required
+              className="w-full h-10 border border-border-light bg-white px-3 text-sm text-text-primary placeholder:text-text-muted focus:border-brand-action focus:outline-none focus:ring-2 focus:ring-brand-action/20 shadow-block-xs"
+            />
+          </div>
+
+          <PasswordInput
+            id="login-password"
+            label="Password"
+            value={password}
+            onChange={setPassword}
+            placeholder="••••••••••••"
+            autoComplete="current-password"
+          />
+
+          <button
+            type="submit"
+            disabled={submitting}
+            className="w-full h-10 inline-flex items-center justify-center gap-2 bg-brand-primary border border-brand-primary-hover px-4 text-sm font-medium text-white hover:bg-brand-primary-hover disabled:opacity-60 transition-colors cursor-pointer shadow-block-sm"
+          >
+            {submitting ? 'Signing in...' : 'Sign in'}
+            <ArrowRight className="h-4 w-4" />
+          </button>
+        </form>
+      )}
 
       <div className="mt-5 text-center text-xs text-text-secondary">
-        {allowOpenSignup ? (
+        {showLocalForm && allowOpenSignup ? (
           <span>
             New here?{' '}
             <button
@@ -290,7 +391,7 @@ export function LoginPage({
             </button>
           </span>
         ) : (
-          <span>Need an account or password reset? Contact your workspace admin.</span>
+          <span>Need access or help signing in? Contact your workspace admin.</span>
         )}
       </div>
     </AuthBackdrop>
@@ -300,10 +401,14 @@ export function LoginPage({
 export function RegisterPage({
   token,
   allowOpenSignup,
+  localLoginEnabled,
+  sso,
   onAuthenticated,
 }: {
   token: string;
   allowOpenSignup: boolean;
+  localLoginEnabled: boolean;
+  sso: SSOStatus;
   onAuthenticated: (user: User) => void;
 }) {
   const [activeToken, setActiveToken] = useState(() => token.trim());
@@ -326,7 +431,9 @@ export function RegisterPage({
   }, [token]);
 
   const hasInvite = activeToken.length > 0;
-  const blocked = !hasInvite && !allowOpenSignup;
+  const localDisabled = !localLoginEnabled && sso.enabled;
+  const blocked = localDisabled || (!hasInvite && !allowOpenSignup);
+  const ssoLabel = sso.displayName?.trim() || 'SSO';
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -373,17 +480,24 @@ export function RegisterPage({
 
       {blocked ? (
         <div className="border border-amber-200 bg-amber-50 p-4 text-center text-xs text-amber-900">
-          <p className="font-semibold">Invite link required</p>
+          <p className="font-semibold">
+            {localDisabled ? `Sign in with ${ssoLabel}` : 'Invite link required'}
+          </p>
           <p className="mt-1">
-            Open signup is disabled on this instance. Ask your workspace admin for a single-use
-            invite link.
+            {localDisabled
+              ? `Local password registration is disabled on this instance. Continue with ${ssoLabel} to activate your invited account.`
+              : 'Open signup is disabled on this instance. Ask your workspace admin for a single-use invite link.'}
           </p>
           <button
             type="button"
-            onClick={() => navigate('/login')}
+            onClick={() =>
+              localDisabled
+                ? window.location.assign(buildSSOLoginHref(sso))
+                : navigate('/login')
+            }
             className="mt-3 h-9 inline-flex items-center justify-center gap-1 bg-brand-primary border border-brand-primary-hover px-4 text-xs font-medium text-white hover:bg-brand-primary-hover cursor-pointer shadow-block-xs"
           >
-            Back to Sign in
+            {localDisabled ? `Continue with ${ssoLabel}` : 'Back to Sign in'}
           </button>
         </div>
       ) : (

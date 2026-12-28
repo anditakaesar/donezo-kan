@@ -13,6 +13,7 @@ import (
 	"donezo-kanban/server/internal/config"
 	"donezo-kanban/server/internal/notifications"
 	"donezo-kanban/server/internal/projects"
+	"donezo-kanban/server/internal/sso"
 	"donezo-kanban/server/internal/sync"
 )
 
@@ -21,6 +22,7 @@ type RouterDeps struct {
 	Config               config.Config
 	Pool                 *pgxpool.Pool
 	AuthService          *auth.Service
+	SSOProvider          *sso.Provider
 	ProjectsService      *projects.Service
 	SyncService          *sync.Service
 	AttachmentsService   *attachments.Service
@@ -41,10 +43,13 @@ func NewRouter(deps RouterDeps) http.Handler {
 
 	ah := &authHandlers{
 		authSvc:           deps.AuthService,
+		ssoProvider:       deps.SSOProvider,
+		logger:            logger,
 		secureCookies:     deps.Config.SecureCookies,
 		trustProxy:        deps.Config.TrustProxyHeaders,
 		trustedProxyCIDRs: deps.Config.TrustedProxyCIDRs,
 		authIPLimiter:     NewAuthIPLimiter(),
+		ssoIPLimiter:      NewSSOIPRateLimiter(deps.Config.SSORateLimitPerMin),
 		authEmailLimit:    NewAuthEmailLimiter(),
 	}
 
@@ -83,6 +88,10 @@ func NewRouter(deps RouterDeps) http.Handler {
 	apiMux.HandleFunc("POST /api/auth/logout", ah.handleLogout)
 	apiMux.HandleFunc("POST /api/auth/register", ah.handleRegister)
 	apiMux.HandleFunc("POST /api/auth/password-reset/confirm", ah.handleConfirmPasswordReset)
+	if deps.SSOProvider != nil {
+		apiMux.HandleFunc("GET /api/auth/sso/login", ah.handleSSOLogin)
+		apiMux.HandleFunc("GET /api/auth/sso/callback", ah.handleSSOCallback)
+	}
 
 	// Authenticated user profile, security, sessions & preferences
 	apiMux.Handle("GET /api/me", auth.RequireAuth(http.HandlerFunc(ah.handleGetMe)))

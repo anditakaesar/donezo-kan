@@ -13,7 +13,7 @@ const ACCOUNT_SECTIONS = new Set<AccountSection>(['profile', 'security', 'sessio
 
 export type ParsedRoute =
   | { view: 'setup' }
-  | { view: 'login' }
+  | { view: 'login'; ssoError: string; next: string }
   | { view: 'register'; token: string }
   | { view: 'reset_password'; token: string }
   | { view: 'admin' }
@@ -58,10 +58,30 @@ export function useAppRoute(): AppRoute {
   return route;
 }
 
+export function sanitizeNextPath(raw: string | null | undefined): string {
+  const trimmed = (raw ?? '').trim();
+  if (
+    !trimmed ||
+    trimmed.length > 512 ||
+    !trimmed.startsWith('/') ||
+    trimmed.startsWith('//') ||
+    trimmed.startsWith('/\\')
+  ) {
+    return '/';
+  }
+  return trimmed;
+}
+
 export function parseRoute(route: AppRoute): ParsedRoute {
   const p = route.pathname.replace(/\/+$/, '') || '/';
   if (p === '/setup') return { view: 'setup' };
-  if (p === '/login') return { view: 'login' };
+  if (p === '/login') {
+    return {
+      view: 'login',
+      ssoError: route.searchParams.get('sso_error') ?? '',
+      next: sanitizeNextPath(route.searchParams.get('next')),
+    };
+  }
   if (p === '/register') {
     return { view: 'register', token: route.searchParams.get('token') ?? '' };
   }

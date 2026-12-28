@@ -49,6 +49,15 @@ func NewAuthIPLimiter() *TokenBucketLimiter {
 	return NewTokenBucketLimiter(5, 5.0/60.0, 15*time.Minute)
 }
 
+// NewSSOIPRateLimiter creates a dedicated per-IP limiter for OIDC SSO redirect/callback endpoints.
+// Defaults to 20 requests/minute (burst 20) when perMin <= 0.
+func NewSSOIPRateLimiter(perMin int) *TokenBucketLimiter {
+	if perMin <= 0 {
+		perMin = 20
+	}
+	return NewTokenBucketLimiter(float64(perMin), float64(perMin)/60.0, 15*time.Minute)
+}
+
 // NewAuthEmailLimiter creates the 10 requests/15 minutes per normalized email limiter.
 func NewAuthEmailLimiter() *TokenBucketLimiter {
 	return NewTokenBucketLimiter(10, 10.0/(15.0*60.0), 30*time.Minute)

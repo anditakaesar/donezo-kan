@@ -67,4 +67,70 @@ func TestLoadFromEnvDefaultsAndValidation(t *testing.T) {
 			t.Fatal("expected error for malformed TRUSTED_PROXY_CIDRS")
 		}
 	})
+
+	t.Run("sso defaults and validation", func(t *testing.T) {
+		t.Setenv("APP_ORIGIN", "https://kanban.example.com")
+		t.Setenv("SSO_ENABLED", "false")
+		t.Setenv("SSO_DISABLE_LOCAL_LOGIN", "true")
+		if _, err := LoadFromEnv(); err == nil {
+			t.Fatal("expected error when SSO_DISABLE_LOCAL_LOGIN=true without SSO_ENABLED=true")
+		}
+
+		t.Setenv("SSO_ENABLED", "true")
+		t.Setenv("SSO_ISSUER_URL", "")
+		t.Setenv("SSO_CLIENT_ID", "")
+		if _, err := LoadFromEnv(); err == nil {
+			t.Fatal("expected error when SSO_ISSUER_URL is missing")
+		}
+
+		t.Setenv("SSO_ISSUER_URL", "https://sso.example.com")
+		t.Setenv("SSO_CLIENT_ID", "donezo-client")
+		t.Setenv("SSO_CLIENT_SECRET", "")
+		t.Setenv("SSO_DISPLAY_NAME", "Acme SSO")
+		t.Setenv("SSO_SCOPES", "email, profile email")
+		t.Setenv("SSO_ALLOWED_GROUPS", "engineering, product, engineering")
+		t.Setenv("SSO_ADMIN_GROUP", "kanban-admins")
+		t.Setenv("SSO_END_SESSION_REDIRECT", "true")
+
+		cfg, err := LoadFromEnv()
+		if err != nil {
+			t.Fatalf("LoadFromEnv() error = %v", err)
+		}
+		if !cfg.SSOEnabled || cfg.SSODisplayName != "Acme SSO" {
+			t.Fatalf("unexpected SSO config: %+v", cfg)
+		}
+		if cfg.SSORedirectURL != "https://kanban.example.com/api/auth/sso/callback" {
+			t.Fatalf("default SSORedirectURL = %q", cfg.SSORedirectURL)
+		}
+		if len(cfg.SSOScopes) != 3 || cfg.SSOScopes[0] != "openid" {
+			t.Fatalf("expected openid prepended and deduplicated scopes, got %v", cfg.SSOScopes)
+		}
+		if len(cfg.SSOAllowedGroups) != 2 {
+			t.Fatalf("expected 2 deduplicated allowed groups, got %v", cfg.SSOAllowedGroups)
+		}
+		if !cfg.SSOEndSessionRedirect || !cfg.SSODisableLocalLogin {
+			t.Fatal("expected end session redirect and disable local login flags true")
+		}
+		if cfg.SSORateLimitPerMin != DefaultSSORateLimitPerMin {
+			t.Fatalf("expected default SSORateLimitPerMin=%d, got %d", DefaultSSORateLimitPerMin, cfg.SSORateLimitPerMin)
+		}
+
+		t.Setenv("SSO_RATE_LIMIT_PER_MIN", "45")
+		cfg, err = LoadFromEnv()
+		if err != nil {
+			t.Fatalf("LoadFromEnv() with custom SSO_RATE_LIMIT_PER_MIN error = %v", err)
+		}
+		if cfg.SSORateLimitPerMin != 45 {
+			t.Fatalf("expected SSORateLimitPerMin=45, got %d", cfg.SSORateLimitPerMin)
+		}
+
+		t.Setenv("SSO_RATE_LIMIT_PER_MIN", "0")
+		if _, err := LoadFromEnv(); err == nil {
+			t.Fatal("expected error for SSO_RATE_LIMIT_PER_MIN=0")
+		}
+		t.Setenv("SSO_RATE_LIMIT_PER_MIN", "601")
+		if _, err := LoadFromEnv(); err == nil {
+			t.Fatal("expected error for SSO_RATE_LIMIT_PER_MIN=601")
+		}
+	})
 }

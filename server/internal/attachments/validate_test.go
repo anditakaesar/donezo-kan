@@ -97,4 +97,70 @@ func TestSanitizeFilenameAndContentDisposition(t *testing.T) {
 	if !strings.HasPrefix(dPDF, "attachment; ") {
 		t.Fatalf("expected forced attachment disposition for PDF, got %q", dPDF)
 	}
+
+	// L1: RFC 5987 encoding must percent-encode ';', '\'', '%', spaces, and non-ASCII bytes
+	// so filenames cannot split Content-Disposition parameters.
+	dSpecial := SafeContentDisposition(false, false, "q1;report's 100% café.pdf")
+	parts := strings.Split(dSpecial, "; ")
+	if len(parts) != 3 {
+		t.Fatalf("expected exactly 3 Content-Disposition parameters, got %d: %q", len(parts), dSpecial)
+	}
+	if !strings.Contains(parts[2], "filename*=UTF-8''q1%3Breport%27s%20100%25%20caf%C3%A9.pdf") {
+		t.Fatalf("unexpected RFC 5987 filename* parameter: %q", parts[2])
+	}
+}
+
+func TestStreamingJSONValidation(t *testing.T) {
+	validCases := []struct {
+		name string
+		data []byte
+	}{
+		{"object", []byte(`{"a":1,"b":[true,false,null,-0.25e+3,"hello \u0041 \"world\" café"]}`)},
+		{"utf8 bom", append([]byte{0xEF, 0xBB, 0xBF}, []byte(" \n\t[1, 2, 3]\r\n")...)},
+		{"empty object", []byte(`{}`)},
+		{"empty array", []byte(`[]`)},
+		{"primitive string", []byte(`"just a string"`)},
+		{"primitive number", []byte(`-42.5E-2`)},
+		{"max nesting allowed", []byte(strings.Repeat("[", maxJSONNestingDepth) + strings.Repeat("]", maxJSONNestingDepth))},
+	}
+	for _, tc := range validCases {
+		t.Run("valid/"+tc.name, func(t *testing.T) {
+			if _, err := ValidateFile("data.json", bytes.NewReader(tc.data), int64(len(tc.data))); err != nil {
+				t.Fatalf("expected valid JSON for %s, got err=%v", tc.name, err)
+			}
+		})
+	}
+
+	// Verify multi-megabyte single JSON string validates cleanly via streaming scanner.
+	largeJSON := append(append([]byte(`{"blob":"`), bytes.Repeat([]byte("a"), 2*1024*1024)...), []byte(`"}`)...)
+	if _, err := ValidateFile("large.json", bytes.NewReader(largeJSON), int64(len(largeJSON))); err != nil {
+		t.Fatalf("expected large streaming JSON to pass, got %v", err)
+	}
+
+	invalidCases := []struct {
+		name string
+		data []byte
+	}{
+		{"trailing garbage", []byte(`{}{}`)},
+		{"trailing comma array", []byte(`[1,2,]`)},
+		{"trailing comma object", []byte(`{"a":1,}`)},
+		{"unquoted key", []byte(`{a:1}`)},
+		{"leading zero number", []byte(`{"n":01}`)},
+		{"bad escape", []byte(`{"s":"\x20"}`)},
+		{"short unicode escape", []byte(`{"s":"\u123"}`)},
+		{"unescaped control byte", []byte("{\"s\":\"line\nbreak\"}")},
+		{"invalid utf8", []byte{'"', 0xFF, 0xFE, '"'}},
+		{"excessive nesting", []byte(strings.Repeat("[", maxJSONNestingDepth+1) + strings.Repeat("]", maxJSONNestingDepth+1))},
+		{"truncated number", []byte(`12.`)},
+		{"truncated exponent", []byte(`1e+`)},
+		{"whitespace only", []byte("   \n\t  ")},
+	}
+	for _, tc := range invalidCases {
+		t.Run("invalid/"+tc.name, func(t *testing.T) {
+			_, err := ValidateFile("bad.json", bytes.NewReader(tc.data), int64(len(tc.data)))
+			if !errors.Is(err, ErrUnsupportedFileType) {
+				t.Fatalf("expected ErrUnsupportedFileType for %s, got %v", tc.name, err)
+			}
+		})
+	}
 }

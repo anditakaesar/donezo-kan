@@ -1,8 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { ShieldAlert } from 'lucide-react';
+import { LogIn, ShieldAlert } from 'lucide-react';
 import { ApiError, defaultApiClient } from '../../api/client';
-import type { User } from '../../types/auth';
+import type { SSOStatus, User } from '../../types/auth';
 import { Modal } from '../ui/Primitives';
+import { buildSSOLoginHref } from './AuthPages';
 
 /**
  * Non-destructive inline 401 re-authentication modal.
@@ -13,12 +14,16 @@ export function ReauthModal({
   open,
   user,
   pendingCount,
+  sso,
+  localLoginEnabled,
   onReauthenticated,
   onDiscardAndSignOut,
 }: {
   open: boolean;
   user: User;
   pendingCount: number;
+  sso: SSOStatus;
+  localLoginEnabled: boolean;
   onReauthenticated: (authenticatedUser: User) => Promise<void>;
   onDiscardAndSignOut: () => Promise<void>;
 }) {
@@ -33,6 +38,18 @@ export function ReauthModal({
       setError(null);
     }
   }, [open]);
+
+  const showSSO = sso.enabled;
+  const ssoLabel = sso.displayName?.trim() || 'SSO';
+  const showLocalForm = localLoginEnabled && user.hasPassword;
+
+  function handleSSOReauth() {
+    const currentPath =
+      typeof window !== 'undefined' ? `${window.location.pathname}${window.location.search}` : '/';
+    // Full-page redirect preserves kanban_sync_{userId} on disk in IndexedDB.
+    // On return, SyncEngine restarts for the authenticated user and flushes the queued outbox.
+    window.location.assign(buildSSOLoginHref(sso, { next: currentPath, loginHint: user.email }));
+  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -85,39 +102,69 @@ export function ReauthModal({
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="mt-4 space-y-3.5">
-          <div>
-            <label className="block text-xs font-medium text-text-secondary mb-1">Email</label>
-            <div className="h-10 flex items-center justify-between border border-border-light bg-surface-subtle px-3 text-sm text-text-primary">
-              <span className="truncate">{user.email}</span>
-              <span className="text-[11px] font-medium text-text-muted ml-2">Locked</span>
+        <div className="mt-4">
+          <label className="block text-xs font-medium text-text-secondary mb-1">Email</label>
+          <div className="h-10 flex items-center justify-between border border-border-light bg-surface-subtle px-3 text-sm text-text-primary">
+            <span className="truncate">{user.email}</span>
+            <span className="text-[11px] font-medium text-text-muted ml-2">Locked</span>
+          </div>
+        </div>
+
+        {showSSO && (
+          <div className="mt-4">
+            <button
+              type="button"
+              disabled={submitting || discarding}
+              onClick={handleSSOReauth}
+              className="w-full h-10 inline-flex items-center justify-center gap-2 bg-brand-primary border border-brand-primary-hover px-4 text-sm font-medium text-white hover:bg-brand-primary-hover disabled:opacity-60 cursor-pointer shadow-block-sm"
+            >
+              <LogIn className="h-4 w-4" />
+              Continue with {ssoLabel} &amp; resume sync
+            </button>
+          </div>
+        )}
+
+        {showSSO && showLocalForm && (
+          <div className="my-4 flex items-center gap-3" aria-hidden="true">
+            <div className="h-px flex-1 bg-border-light" />
+            <span className="text-[11px] font-medium uppercase tracking-wider text-text-muted">
+              or use password
+            </span>
+            <div className="h-px flex-1 bg-border-light" />
+          </div>
+        )}
+
+        {showLocalForm && (
+          <form onSubmit={handleSubmit} className="mt-3.5 space-y-3.5">
+            <div>
+              <label htmlFor="reauth-pw" className="block text-xs font-medium text-text-secondary mb-1">
+                Password
+              </label>
+              <input
+                id="reauth-pw"
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoComplete="current-password"
+                required
+                autoFocus={!showSSO}
+                className="w-full h-10 border border-border-light bg-white px-3 text-sm text-text-primary focus:border-brand-action focus:outline-none focus:ring-2 focus:ring-brand-action/20 shadow-block-xs"
+              />
             </div>
-          </div>
 
-          <div>
-            <label htmlFor="reauth-pw" className="block text-xs font-medium text-text-secondary mb-1">
-              Password
-            </label>
-            <input
-              id="reauth-pw"
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              autoComplete="current-password"
-              required
-              autoFocus
-              className="w-full h-10 border border-border-light bg-white px-3 text-sm text-text-primary focus:border-brand-action focus:outline-none focus:ring-2 focus:ring-brand-action/20 shadow-block-xs"
-            />
-          </div>
-
-          <button
-            type="submit"
-            disabled={submitting || discarding}
-            className="w-full h-10 inline-flex items-center justify-center bg-brand-primary border border-brand-primary-hover px-4 text-sm font-medium text-white hover:bg-brand-primary-hover disabled:opacity-60 cursor-pointer shadow-block-sm"
-          >
-            {submitting ? 'Signing in...' : 'Sign in & resume sync'}
-          </button>
-        </form>
+            <button
+              type="submit"
+              disabled={submitting || discarding}
+              className={`w-full h-10 inline-flex items-center justify-center border px-4 text-sm font-medium disabled:opacity-60 cursor-pointer shadow-block-sm ${
+                showSSO
+                  ? 'bg-white border-border-medium text-text-primary hover:bg-surface-hover'
+                  : 'bg-brand-primary border-brand-primary-hover text-white hover:bg-brand-primary-hover'
+              }`}
+            >
+              {submitting ? 'Signing in...' : 'Sign in & resume sync'}
+            </button>
+          </form>
+        )}
 
         <div className="mt-4 text-center">
           <button

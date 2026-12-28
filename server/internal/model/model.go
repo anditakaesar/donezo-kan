@@ -114,7 +114,9 @@ type User struct {
 	Email             string    `json:"email"`
 	Name              string    `json:"name"`
 	AvatarURL         *string   `json:"avatarUrl,omitempty"`
-	PasswordHash      string    `json:"-"`
+	PasswordHash      *string   `json:"-"`
+	HasPassword       bool      `json:"hasPassword"`
+	SSOLinked         bool      `json:"ssoLinked"`
 	IsAdmin           bool      `json:"isAdmin"`
 	IsDeactivated     bool      `json:"isDeactivated"`
 	PasswordChangedAt time.Time `json:"passwordChangedAt"`

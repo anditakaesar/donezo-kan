@@ -14,7 +14,7 @@ import {
   User as UserIcon,
 } from 'lucide-react';
 import { ApiError, defaultApiClient } from '../../api/client';
-import type { User, UserPreferences, UserSessionSummary } from '../../types/auth';
+import type { SSOStatus, User, UserPreferences, UserSessionSummary } from '../../types/auth';
 import { formatRelativeTime } from '../../ui/presets';
 import { buildAccountUrl, navigate, type AccountSection } from '../../ui/router';
 import { parseUserAgent, type DeviceKind } from '../../ui/userAgent';
@@ -74,6 +74,8 @@ export function AccountPage({
   section,
   user,
   preferences,
+  sso,
+  localLoginEnabled,
   onUserUpdated,
   onPreferencesUpdated,
   onSignOutAndWipe,
@@ -81,6 +83,8 @@ export function AccountPage({
   section: AccountSection;
   user: User;
   preferences: UserPreferences | null;
+  sso: SSOStatus;
+  localLoginEnabled: boolean;
   onUserUpdated: (user: User) => void;
   onPreferencesUpdated: (prefs: UserPreferences) => void;
   onSignOutAndWipe: () => Promise<void>;
@@ -140,7 +144,12 @@ export function AccountPage({
               <ProfileSection user={user} onUserUpdated={onUserUpdated} />
             )}
             {section === 'security' && (
-              <SecuritySection user={user} onUserUpdated={onUserUpdated} />
+              <SecuritySection
+                user={user}
+                sso={sso}
+                localLoginEnabled={localLoginEnabled}
+                onUserUpdated={onUserUpdated}
+              />
             )}
             {section === 'sessions' && <SessionsSection />}
             {section === 'preferences' && (
@@ -206,11 +215,18 @@ function ProfileSection({
             How teammates see you on cards, comments, and board member lists.
           </p>
         </div>
-        {user.isAdmin && (
-          <span className="h-6 inline-flex items-center bg-violet-100 border border-violet-300 px-2.5 text-[11px] font-semibold text-violet-900">
-            Instance Admin
-          </span>
-        )}
+        <div className="flex items-center gap-2">
+          {user.ssoLinked && (
+            <span className="h-6 inline-flex items-center bg-teal-50 border border-teal-300 px-2.5 text-[11px] font-semibold text-teal-900">
+              SSO Linked
+            </span>
+          )}
+          {user.isAdmin && (
+            <span className="h-6 inline-flex items-center bg-violet-100 border border-violet-300 px-2.5 text-[11px] font-semibold text-violet-900">
+              Instance Admin
+            </span>
+          )}
+        </div>
       </div>
 
       <div className="p-5 space-y-5">
@@ -290,9 +306,13 @@ function ProfileSection({
 
 function SecuritySection({
   user,
+  sso,
+  localLoginEnabled,
   onUserUpdated,
 }: {
   user: User;
+  sso: SSOStatus;
+  localLoginEnabled: boolean;
   onUserUpdated: (user: User) => void;
 }) {
   const [currentPassword, setCurrentPassword] = useState('');
@@ -301,6 +321,40 @@ function SecuritySection({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+
+  const ssoLabel = sso.displayName?.trim() || 'your SSO provider';
+  const canManageLocalPassword = user.hasPassword && localLoginEnabled;
+
+  if (!canManageLocalPassword) {
+    return (
+      <section className="bg-surface-modal text-text-primary border border-border-light shadow-block-md">
+        <div className="px-5 py-4 border-b border-border-light flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-[15px] font-semibold text-text-primary">Security &amp; Sign-In</h2>
+            <p className="text-xs text-text-secondary">
+              Authentication credentials for this account are managed externally via Single Sign-On.
+            </p>
+          </div>
+          <span className="h-6 inline-flex items-center bg-teal-50 border border-teal-300 px-2.5 text-[11px] font-semibold text-teal-900">
+            Managed by {ssoLabel}
+          </span>
+        </div>
+
+        <div className="p-5 space-y-4">
+          <div className="border border-teal-200 bg-teal-50/70 px-3.5 py-3 text-xs text-teal-900 flex items-start gap-2.5">
+            <ShieldCheck className="h-4 w-4 text-teal-700 shrink-0 mt-0.5" />
+            <p className="leading-relaxed">
+              {!user.hasPassword
+                ? `This account has no local Donezo password. Update your password or multi-factor authentication directly in ${ssoLabel}.`
+                : `Local password sign-in is disabled by your instance administrator. Sign in and manage credentials through ${ssoLabel}.`}{' '}
+              You can still inspect and revoke your active Donezo device sessions under{' '}
+              <strong>Active Sessions</strong>.
+            </p>
+          </div>
+        </div>
+      </section>
+    );
+  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();

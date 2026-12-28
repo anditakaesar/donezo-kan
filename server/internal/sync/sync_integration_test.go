@@ -875,6 +875,46 @@ func TestCardArchiveUnarchiveHiddenListAndListDeleteSafety(t *testing.T) {
 		t.Fatalf("expected COMMENT_CREATED on archived card to lose, got %+v err=%v", r, err)
 	}
 
+	// M2: All child entity update/move/delete ops on an archived card must also lose with PARENT_DELETED.
+	activeCard := uuid.New()
+	activeTL := uuid.New()
+	for _, op := range []model.OpRequest{
+		{OpID: uuid.New(), ClientID: cid, Type: model.EventCardCreated, HLC: hlcAt(131), Payload: mustRaw(t, map[string]any{"cardId": activeCard, "listId": listB, "title": "Active Card", "position": 65536.0})},
+		{OpID: uuid.New(), ClientID: cid, Type: model.EventTaskListCreated, HLC: hlcAt(132), Payload: mustRaw(t, map[string]any{"taskListId": activeTL, "cardId": activeCard, "name": "Active TL", "position": 65536.0})},
+	} {
+		if r, err := svc.ApplyOp(ctx, board.ID, owner, op); err != nil || !*r.Won {
+			t.Fatalf("seed active card/tasklist failed: %+v err=%v", r, err)
+		}
+	}
+
+	archivedChildOps := []struct {
+		name string
+		op   model.OpRequest
+	}{
+		{"COMMENT_UPDATED", model.OpRequest{OpID: uuid.New(), ClientID: cid, Type: model.EventCommentUpdated, HLC: hlcAt(133), Payload: mustRaw(t, map[string]any{"commentId": commentID, "body": "Edited archived"})}},
+		{"COMMENT_DELETED", model.OpRequest{OpID: uuid.New(), ClientID: cid, Type: model.EventCommentDeleted, HLC: hlcAt(134), Payload: mustRaw(t, map[string]any{"commentId": commentID})}},
+		{"TASK_LIST_UPDATED", model.OpRequest{OpID: uuid.New(), ClientID: cid, Type: model.EventTaskListUpdated, HLC: hlcAt(135), Payload: mustRaw(t, map[string]any{"taskListId": tlID, "name": "Renamed archived"})}},
+		{"TASK_LIST_MOVED", model.OpRequest{OpID: uuid.New(), ClientID: cid, Type: model.EventTaskListMoved, HLC: hlcAt(136), Payload: mustRaw(t, map[string]any{"taskListId": tlID, "position": 32768.0})}},
+		{"TASK_LIST_DELETED", model.OpRequest{OpID: uuid.New(), ClientID: cid, Type: model.EventTaskListDeleted, HLC: hlcAt(137), Payload: mustRaw(t, map[string]any{"taskListId": tlID})}},
+		{"TASK_UPDATED", model.OpRequest{OpID: uuid.New(), ClientID: cid, Type: model.EventTaskUpdated, HLC: hlcAt(138), Payload: mustRaw(t, map[string]any{"taskId": taskID, "isCompleted": false})}},
+		{"TASK_MOVED intra-card", model.OpRequest{OpID: uuid.New(), ClientID: cid, Type: model.EventTaskMoved, HLC: hlcAt(139), Payload: mustRaw(t, map[string]any{"taskId": taskID, "position": 32768.0})}},
+		{"TASK_MOVED out of archived card", model.OpRequest{OpID: uuid.New(), ClientID: cid, Type: model.EventTaskMoved, HLC: hlcAt(140), Payload: mustRaw(t, map[string]any{"taskId": taskID, "taskListId": activeTL, "position": 65536.0})}},
+		{"TASK_DELETED", model.OpRequest{OpID: uuid.New(), ClientID: cid, Type: model.EventTaskDeleted, HLC: hlcAt(141), Payload: mustRaw(t, map[string]any{"taskId": taskID})}},
+	}
+	for _, tc := range archivedChildOps {
+		r, err := svc.ApplyOp(ctx, board.ID, owner, tc.op)
+		if err != nil || r.Won == nil || *r.Won || r.Reason != ReasonParentDeleted {
+			t.Fatalf("expected %s on archived card to lose with PARENT_DELETED, got res=%+v err=%v", tc.name, r, err)
+		}
+	}
+	// Clean up active helper card so downstream snapshot assertions remain exact.
+	if r, err := svc.ApplyOp(ctx, board.ID, owner, model.OpRequest{
+		OpID: uuid.New(), ClientID: cid, Type: model.EventCardDeleted, HLC: hlcAt(142),
+		Payload: mustRaw(t, map[string]any{"cardId": activeCard}),
+	}); err != nil || !*r.Won {
+		t.Fatalf("cleanup active helper card failed: %+v err=%v", r, err)
+	}
+
 	// Delete listA (original list of card1 & card2) — archived cards MUST survive untouched!
 	if r, err := svc.ApplyOp(ctx, board.ID, owner, model.OpRequest{
 		OpID: uuid.New(), ClientID: cid, Type: model.EventListDeleted, HLC: hlcAt(14),

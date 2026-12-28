@@ -119,6 +119,27 @@ func handleCommentUpdated(ctx context.Context, tx pgx.Tx, oc opContext, raw json
 		return opOutcome{}, err
 	}
 
+	cardID, authorID, alreadyDeleted, found, err := peekCommentParentAndAuthor(ctx, tx, oc.boardID, p.CommentID)
+	if err != nil {
+		return opOutcome{}, err
+	}
+	if !found {
+		return opOutcome{won: false, reason: ReasonEntityDeleted}, nil
+	}
+	if !auth.CanEditComment(authorID, oc.callerUserID) {
+		return opOutcome{}, ErrForbiddenComment
+	}
+	if !alreadyDeleted {
+		// Canonical parent -> child lock order: share-lock parent card before locking comment row.
+		cardActive, err := ensureCardActiveShareLock(ctx, tx, oc.boardID, cardID)
+		if err != nil {
+			return opOutcome{}, err
+		}
+		if !cardActive {
+			return opOutcome{won: false, reason: ReasonParentDeleted}, nil
+		}
+	}
+
 	cur, bHLC, exists, err := scanCommentRawForUpdate(ctx, tx, oc.boardID, p.CommentID)
 	if err != nil {
 		return opOutcome{}, err
@@ -166,6 +187,27 @@ func handleCommentDeleted(ctx context.Context, tx pgx.Tx, oc opContext, raw json
 	}
 	if p.CommentID == uuid.Nil {
 		return opOutcome{}, fmt.Errorf("%w: commentId is required", ErrInvalidPayload)
+	}
+
+	cardID, authorID, alreadyDeleted, found, err := peekCommentParentAndAuthor(ctx, tx, oc.boardID, p.CommentID)
+	if err != nil {
+		return opOutcome{}, err
+	}
+	if !found {
+		return opOutcome{won: false, reason: ReasonEntityDeleted}, nil
+	}
+	if !auth.CanDeleteComment(oc.access, authorID, oc.callerUserID) {
+		return opOutcome{}, ErrForbiddenComment
+	}
+	if !alreadyDeleted {
+		// Canonical parent -> child lock order: share-lock parent card before locking comment row.
+		cardActive, err := ensureCardActiveShareLock(ctx, tx, oc.boardID, cardID)
+		if err != nil {
+			return opOutcome{}, err
+		}
+		if !cardActive {
+			return opOutcome{won: false, reason: ReasonParentDeleted}, nil
+		}
 	}
 
 	cur, _, exists, err := scanCommentRawForUpdate(ctx, tx, oc.boardID, p.CommentID)
@@ -378,6 +420,23 @@ func collectCommentNotifications(
 	}
 
 	return out, nil
+}
+
+func peekCommentParentAndAuthor(ctx context.Context, tx pgx.Tx, boardID, commentID uuid.UUID) (uuid.UUID, uuid.UUID, bool, bool, error) {
+	var cardID, authorID uuid.UUID
+	var deletedAt *time.Time
+	err := tx.QueryRow(ctx, `
+		SELECT card_id, author_user_id, deleted_at
+		FROM comments
+		WHERE id = $1 AND board_id = $2
+	`, commentID, boardID).Scan(&cardID, &authorID, &deletedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, uuid.Nil, false, false, nil
+	}
+	if err != nil {
+		return uuid.Nil, uuid.Nil, false, false, fmt.Errorf("peek comment parent: %w", err)
+	}
+	return cardID, authorID, deletedAt != nil, true, nil
 }
 
 func scanCommentRawForUpdate(ctx context.Context, tx pgx.Tx, boardID, commentID uuid.UUID) (model.Comment, int64, bool, error) {

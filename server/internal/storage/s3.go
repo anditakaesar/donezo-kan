@@ -83,6 +83,9 @@ func NewS3Store(cfg S3Config) (*S3Store, error) {
 	if client == nil {
 		client = &http.Client{
 			Timeout: 2 * time.Minute,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
 		}
 	}
 	nowFn := cfg.Now

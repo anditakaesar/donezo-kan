@@ -202,3 +202,51 @@ func TestS3StorePutDeleteAndPresignGet(t *testing.T) {
 		t.Fatalf("unexpected vhost presigned URL: %s", vURL)
 	}
 }
+
+func TestS3StoreDoesNotFollowRedirects(t *testing.T) {
+	var hits int
+	var mu sync.Mutex
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		hits++
+		mu.Unlock()
+		if r.URL.Path == "/redirected" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		http.Redirect(w, r, srv.URL+"/redirected", http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+
+	// Use default HTTPClient (nil) so NewS3Store applies its CheckRedirect policy.
+	store, err := NewS3Store(S3Config{
+		Endpoint:        srv.URL,
+		Region:          "us-east-1",
+		Bucket:          "kanban-bucket",
+		AccessKeyID:     "AKIAEXAMPLE",
+		SecretAccessKey: "SECRETEXAMPLEKEY",
+		UsePathStyle:    true,
+	})
+	if err != nil {
+		t.Fatalf("NewS3Store: %v", err)
+	}
+
+	payload := []byte("hello")
+	sum := sha256.Sum256(payload)
+	sumHex := hex.EncodeToString(sum[:])
+
+	if err := store.Put(context.Background(), "attachments/b1/c1/a1", bytes.NewReader(payload), int64(len(payload)), sumHex, "text/plain"); err == nil {
+		t.Fatal("expected S3 Put to reject 307 redirect instead of following it")
+	}
+	if err := store.Delete(context.Background(), "attachments/b1/c1/a1"); err == nil {
+		t.Fatal("expected S3 Delete to reject 307 redirect instead of following it")
+	}
+
+	mu.Lock()
+	gotHits := hits
+	mu.Unlock()
+	if gotHits != 2 {
+		t.Fatalf("expected exactly 2 requests (no redirects followed), got %d", gotHits)
+	}
+}

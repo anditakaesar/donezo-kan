@@ -2,6 +2,7 @@ package api
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/netip"
 	"strings"
@@ -10,14 +11,18 @@ import (
 
 	"donezo-kanban/server/internal/auth"
 	"donezo-kanban/server/internal/crypto"
+	"donezo-kanban/server/internal/sso"
 )
 
 type authHandlers struct {
 	authSvc           *auth.Service
+	ssoProvider       *sso.Provider
+	logger            *slog.Logger
 	secureCookies     bool
 	trustProxy        bool
 	trustedProxyCIDRs []netip.Prefix
 	authIPLimiter     *TokenBucketLimiter
+	ssoIPLimiter      *TokenBucketLimiter
 	authEmailLimit    *TokenBucketLimiter
 }
 
@@ -96,14 +101,22 @@ func (h *authHandlers) handleLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *authHandlers) handleLogout(w http.ResponseWriter, r *http.Request) {
-	if principal, ok := auth.PrincipalFromContext(r.Context()); ok {
+	principal, hasPrincipal := auth.PrincipalFromContext(r.Context())
+	if hasPrincipal {
 		if err := h.authSvc.Logout(r.Context(), principal); err != nil {
 			WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Failed to revoke session")
 			return
 		}
 	}
 	auth.ClearSessionCookie(w, h.secureCookies)
-	WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
+
+	resp := map[string]any{"ok": true}
+	if hasPrincipal && principal.AuthMethod == auth.AuthMethodSSO && h.ssoProvider != nil {
+		if logoutURL, ok := h.ssoProvider.EndSessionURL(r.Context()); ok {
+			resp["logoutRedirectUrl"] = logoutURL
+		}
+	}
+	WriteJSON(w, http.StatusOK, resp)
 }
 
 func (h *authHandlers) handleRegister(w http.ResponseWriter, r *http.Request) {
@@ -375,6 +388,14 @@ func (h *authHandlers) writeAuthServiceError(w http.ResponseWriter, err error) {
 		WriteError(w, http.StatusBadRequest, "CANNOT_REVOKE_CURRENT_SESSION", "Cannot revoke your current session here; use sign out instead")
 	case errors.Is(err, auth.ErrSamePassword):
 		WriteError(w, http.StatusBadRequest, "SAME_PASSWORD", "New password must be different from your current password")
+	case errors.Is(err, auth.ErrLocalLoginDisabled):
+		WriteError(w, http.StatusForbidden, "LOCAL_LOGIN_DISABLED", "Local email/password authentication is disabled; use Single Sign-On")
+	case errors.Is(err, auth.ErrPasswordNotSet):
+		WriteError(w, http.StatusBadRequest, "PASSWORD_NOT_SET", "This account uses Single Sign-On and has no local password")
+	case errors.Is(err, auth.ErrNotInitialized):
+		WriteError(w, http.StatusConflict, "NOT_INITIALIZED", "Instance has not been initialized yet")
+	case errors.Is(err, auth.ErrUserDeactivated):
+		WriteError(w, http.StatusForbidden, "USER_DEACTIVATED", "Account is deactivated")
 	default:
 		WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Internal server error")
 	}

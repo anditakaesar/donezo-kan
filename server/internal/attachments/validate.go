@@ -1,12 +1,11 @@
 package attachments
 
 import (
+	"bufio"
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"path/filepath"
 	"strings"
 	"unicode"
@@ -166,8 +165,39 @@ func SafeContentDisposition(inline, isImage bool, filename string) string {
 		dispType = "inline"
 	}
 	asciiFallback := toASCIIFilename(filename)
-	encodedUTF8 := url.PathEscape(filename)
+	encodedUTF8 := rfc5987Encode(filename)
 	return fmt.Sprintf(`%s; filename="%s"; filename*=UTF-8''%s`, dispType, asciiFallback, encodedUTF8)
+}
+
+// rfc5987Encode percent-encodes s per RFC 5987 §3.2.1 attr-char rules, escaping
+// parameter delimiters such as ';', '\'', '%', whitespace, and all non-ASCII UTF-8 bytes.
+func rfc5987Encode(s string) string {
+	const hexDigits = "0123456789ABCDEF"
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if isRFC5987AttrChar(c) {
+			b.WriteByte(c)
+		} else {
+			b.WriteByte('%')
+			b.WriteByte(hexDigits[c>>4])
+			b.WriteByte(hexDigits[c&0x0F])
+		}
+	}
+	return b.String()
+}
+
+func isRFC5987AttrChar(c byte) bool {
+	if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
+		return true
+	}
+	switch c {
+	case '!', '#', '$', '&', '+', '-', '.', '^', '_', '`', '|', '~':
+		return true
+	default:
+		return false
+	}
 }
 
 func extractExtension(filename string) string {
@@ -285,6 +315,8 @@ func isSafePlainText(head []byte, _ io.ReadSeeker) bool {
 	return true
 }
 
+const maxJSONNestingDepth = 128
+
 func isValidJSONFile(head []byte, full io.ReadSeeker) bool {
 	if !isSafePlainText(head, full) {
 		return false
@@ -292,11 +324,286 @@ func isValidJSONFile(head []byte, full io.ReadSeeker) bool {
 	if _, err := full.Seek(0, io.SeekStart); err != nil {
 		return false
 	}
-	// Bound full JSON read to 25 MiB+ already enforced by upload limit.
-	raw, err := io.ReadAll(full)
+	return validateJSONStream(full, maxJSONNestingDepth)
+}
+
+// validateJSONStream validates a single RFC 8259 JSON value from r in O(1) memory
+// (streaming through a fixed 4 KiB buffer with bounded container nesting depth).
+func validateJSONStream(r io.Reader, maxDepth int) bool {
+	br := bufio.NewReaderSize(r, 4096)
+
+	// Strip optional UTF-8 BOM (EF BB BF).
+	if bom, err := br.Peek(3); err == nil && bom[0] == 0xEF && bom[1] == 0xBB && bom[2] == 0xBF {
+		_, _ = br.Discard(3)
+	}
+
+	v := &jsonStreamValidator{br: br, maxDepth: maxDepth}
+	if !v.parseValue(0) {
+		return false
+	}
+	v.skipWS()
+	_, err := br.ReadByte()
+	return errors.Is(err, io.EOF)
+}
+
+type jsonStreamValidator struct {
+	br       *bufio.Reader
+	maxDepth int
+}
+
+func (v *jsonStreamValidator) skipWS() {
+	for {
+		b, err := v.br.ReadByte()
+		if err != nil {
+			return
+		}
+		if b != ' ' && b != '\t' && b != '\n' && b != '\r' {
+			_ = v.br.UnreadByte()
+			return
+		}
+	}
+}
+
+func (v *jsonStreamValidator) parseValue(depth int) bool {
+	v.skipWS()
+	b, err := v.br.ReadByte()
 	if err != nil {
 		return false
 	}
-	raw = bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF})
-	return json.Valid(raw)
+	switch b {
+	case '{':
+		return v.parseObject(depth + 1)
+	case '[':
+		return v.parseArray(depth + 1)
+	case '"':
+		return v.parseString()
+	case 't':
+		return v.expectLiteral("rue")
+	case 'f':
+		return v.expectLiteral("alse")
+	case 'n':
+		return v.expectLiteral("ull")
+	default:
+		if b == '-' || (b >= '0' && b <= '9') {
+			_ = v.br.UnreadByte()
+			return v.parseNumber()
+		}
+		return false
+	}
+}
+
+func (v *jsonStreamValidator) parseObject(depth int) bool {
+	if depth > v.maxDepth {
+		return false
+	}
+	v.skipWS()
+	b, err := v.br.ReadByte()
+	if err != nil {
+		return false
+	}
+	if b == '}' {
+		return true
+	}
+	_ = v.br.UnreadByte()
+
+	for {
+		v.skipWS()
+		q, err := v.br.ReadByte()
+		if err != nil || q != '"' {
+			return false
+		}
+		if !v.parseString() {
+			return false
+		}
+		v.skipWS()
+		colon, err := v.br.ReadByte()
+		if err != nil || colon != ':' {
+			return false
+		}
+		if !v.parseValue(depth) {
+			return false
+		}
+		v.skipWS()
+		sep, err := v.br.ReadByte()
+		if err != nil {
+			return false
+		}
+		switch sep {
+		case '}':
+			return true
+		case ',':
+			continue
+		default:
+			return false
+		}
+	}
+}
+
+func (v *jsonStreamValidator) parseArray(depth int) bool {
+	if depth > v.maxDepth {
+		return false
+	}
+	v.skipWS()
+	b, err := v.br.ReadByte()
+	if err != nil {
+		return false
+	}
+	if b == ']' {
+		return true
+	}
+	_ = v.br.UnreadByte()
+
+	for {
+		if !v.parseValue(depth) {
+			return false
+		}
+		v.skipWS()
+		sep, err := v.br.ReadByte()
+		if err != nil {
+			return false
+		}
+		switch sep {
+		case ']':
+			return true
+		case ',':
+			continue
+		default:
+			return false
+		}
+	}
+}
+
+func (v *jsonStreamValidator) parseString() bool {
+	for {
+		b, err := v.br.ReadByte()
+		if err != nil {
+			return false
+		}
+		if b == '"' {
+			return true
+		}
+		if b < 0x20 {
+			return false
+		}
+		if b == '\\' {
+			esc, err := v.br.ReadByte()
+			if err != nil {
+				return false
+			}
+			switch esc {
+			case '"', '\\', '/', 'b', 'f', 'n', 'r', 't':
+				continue
+			case 'u':
+				for i := 0; i < 4; i++ {
+					h, err := v.br.ReadByte()
+					if err != nil || !isHexDigit(h) {
+						return false
+					}
+				}
+			default:
+				return false
+			}
+			continue
+		}
+		if b >= 0x80 {
+			_ = v.br.UnreadByte()
+			r, size, err := v.br.ReadRune()
+			if err != nil || (r == utf8.RuneError && size == 1) {
+				return false
+			}
+		}
+	}
+}
+
+func (v *jsonStreamValidator) parseNumber() bool {
+	b, err := v.br.ReadByte()
+	if err != nil {
+		return false
+	}
+	if b == '-' {
+		b, err = v.br.ReadByte()
+		if err != nil {
+			return false
+		}
+	}
+	if b == '0' {
+		// Leading zero cannot be followed by another digit.
+	} else if b >= '1' && b <= '9' {
+		for {
+			next, err := v.br.ReadByte()
+			if err != nil {
+				if errors.Is(err, io.EOF) {
+					return true
+				}
+				return false
+			}
+			if next < '0' || next > '9' {
+				_ = v.br.UnreadByte()
+				break
+			}
+		}
+	} else {
+		return false
+	}
+
+	// Optional fractional part
+	next, err := v.br.ReadByte()
+	if err != nil {
+		return errors.Is(err, io.EOF)
+	}
+	if next == '.' {
+		if !v.consumeDigitsRequired() {
+			return false
+		}
+		next, err = v.br.ReadByte()
+		if err != nil {
+			return errors.Is(err, io.EOF)
+		}
+	}
+
+	// Optional exponent part
+	if next == 'e' || next == 'E' {
+		sign, err := v.br.ReadByte()
+		if err != nil {
+			return false
+		}
+		if sign != '+' && sign != '-' {
+			_ = v.br.UnreadByte()
+		}
+		return v.consumeDigitsRequired()
+	}
+
+	_ = v.br.UnreadByte()
+	return true
+}
+
+func (v *jsonStreamValidator) consumeDigitsRequired() bool {
+	b, err := v.br.ReadByte()
+	if err != nil || b < '0' || b > '9' {
+		return false
+	}
+	for {
+		next, err := v.br.ReadByte()
+		if err != nil {
+			return errors.Is(err, io.EOF)
+		}
+		if next < '0' || next > '9' {
+			_ = v.br.UnreadByte()
+			return true
+		}
+	}
+}
+
+func (v *jsonStreamValidator) expectLiteral(lit string) bool {
+	for i := 0; i < len(lit); i++ {
+		b, err := v.br.ReadByte()
+		if err != nil || b != lit[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func isHexDigit(b byte) bool {
+	return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
 }

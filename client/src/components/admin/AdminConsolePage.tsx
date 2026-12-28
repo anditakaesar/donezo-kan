@@ -258,7 +258,14 @@ export function AdminConsolePage({ currentUser }: { currentUser: User }) {
                           <div className="flex items-center gap-3">
                             <Avatar name={u.name} seed={u.id} size="md" />
                             <div>
-                              <p className="font-semibold text-text-primary">{u.name}</p>
+                              <div className="flex items-center gap-2">
+                                <p className="font-semibold text-text-primary">{u.name}</p>
+                                {u.ssoLinked && (
+                                  <span className="h-5 inline-flex items-center bg-teal-50 border border-teal-200 px-1.5 text-[10px] font-semibold text-teal-800">
+                                    SSO
+                                  </span>
+                                )}
+                              </div>
                               <p className="text-text-secondary">{u.email}</p>
                             </div>
                           </div>
@@ -286,7 +293,7 @@ export function AdminConsolePage({ currentUser }: { currentUser: User }) {
                           )}
                         </td>
                         <td className="py-3.5 px-4 text-text-secondary">
-                          {formatRelativeTime(u.passwordChangedAt)}
+                          {u.hasPassword ? formatRelativeTime(u.passwordChangedAt) : 'SSO-managed'}
                         </td>
                         <td className="py-3.5 px-5 text-right">
                           {isSelf ? (
@@ -295,7 +302,7 @@ export function AdminConsolePage({ currentUser }: { currentUser: User }) {
                             </span>
                           ) : (
                             <div className="inline-flex items-center justify-end gap-2">
-                              {!u.isDeactivated && (
+                              {!u.isDeactivated && u.hasPassword && (
                                 <button
                                   type="button"
                                   disabled={busy}

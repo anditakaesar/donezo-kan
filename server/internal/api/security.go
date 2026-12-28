@@ -45,7 +45,7 @@ func SecurityHeadersMiddleware(httpsEnabled bool, extraImgSrcOrigins ...string) 
 	if !httpsEnabled {
 		connectSrc = "'self' ws: wss:"
 	}
-	csp := "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src " + imgSrc + "; connect-src " + connectSrc + "; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+	csp := "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src " + imgSrc + "; connect-src " + connectSrc + "; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

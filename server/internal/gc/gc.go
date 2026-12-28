@@ -46,6 +46,7 @@ type Stats struct {
 	NotificationsDeleted int64
 	SessionsDeleted      int64
 	AuthTokensDeleted    int64
+	SSOStatesDeleted     int64
 	BlobsDeleted         int64
 }
 
@@ -108,6 +109,7 @@ func (w *Worker) Start(ctx context.Context) {
 					"notificationsDeleted", stats.NotificationsDeleted,
 					"sessionsDeleted", stats.SessionsDeleted,
 					"authTokensDeleted", stats.AuthTokensDeleted,
+					"ssoStatesDeleted", stats.SSOStatesDeleted,
 					"blobsDeleted", stats.BlobsDeleted,
 				)
 			}
@@ -266,6 +268,16 @@ func (w *Worker) RunOnce(ctx context.Context) (Stats, error) {
 	}
 	stats.AuthTokensDeleted = tokTag.RowsAffected()
 	w.observer.OnGCPruned("auth_tokens", stats.AuthTokensDeleted)
+
+	ssoStateTag, err := w.pool.Exec(ctx, `
+		DELETE FROM sso_auth_states
+		WHERE expires_at < $1
+	`, now)
+	if err != nil {
+		return stats, fmt.Errorf("prune sso_auth_states: %w", err)
+	}
+	stats.SSOStatesDeleted = ssoStateTag.RowsAffected()
+	w.observer.OnGCPruned("sso_auth_states", stats.SSOStatesDeleted)
 
 	return stats, nil
 }
