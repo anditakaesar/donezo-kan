@@ -7,7 +7,7 @@ This file documents the repository layout, non-negotiable architecture/security/
 ## 1. Repository Map
 
 - **`server/`** — Go 1.27+ backend compiled into a single binary (`./bin/kanban-server`) serving REST API, multiplexed WebSockets (`GET /ws`), and the embedded Vite SPA.
-  - `cmd/server/main.go`: Entrypoint (`serve`, `migrate`, `bootstrap-admin`, `version`).
+  - `cmd/server/main.go`: Entrypoint (`serve`, `migrate`, `bootstrap-admin`, `version`, `healthcheck`).
   - `internal/version/`: Single-source release `Version` var (injected via `-ldflags`, falling back to repo root `VERSION` file).
   - `migrations/`: Embedded versioned SQL migrations (`goose`), currently `00001`–`00007`.
   - `internal/config/`: Typed env-var loading & validation (`LoadFromEnv`).

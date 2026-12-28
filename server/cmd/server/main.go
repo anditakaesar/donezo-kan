@@ -5,7 +5,9 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -36,6 +38,12 @@ func main() {
 		switch os.Args[1] {
 		case "version", "--version", "-version", "-v":
 			fmt.Println(version.Current())
+			return
+		case "healthcheck":
+			if err := runHealthcheckCLI(os.Getenv("LISTEN_ADDR"), os.Args[2:]); err != nil {
+				fmt.Fprintf(os.Stderr, "healthcheck failed: %v\n", err)
+				os.Exit(1)
+			}
 			return
 		}
 	}
@@ -232,6 +240,56 @@ func runBootstrapAdminCLI(ctx context.Context, authSvc *auth.Service, args []str
 
 	_, err := authSvc.BootstrapAdmin(ctx, *email, *name, pw, "cli", false)
 	return err
+}
+
+func runHealthcheckCLI(listenAddr string, args []string) error {
+	fs := flag.NewFlagSet("healthcheck", flag.ContinueOnError)
+	path := fs.String("path", "/readyz", "Health endpoint path to probe")
+	timeout := fs.Duration("timeout", 3*time.Second, "HTTP probe timeout")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *timeout <= 0 {
+		*timeout = 3 * time.Second
+	}
+	targetURL := healthcheckURLFromListenAddr(listenAddr, *path)
+	return runHealthcheck(targetURL, *timeout)
+}
+
+func healthcheckURLFromListenAddr(listenAddr, path string) string {
+	addr := strings.TrimSpace(listenAddr)
+	if addr == "" {
+		addr = ":8080"
+	}
+	cleanPath := strings.TrimSpace(path)
+	if cleanPath == "" {
+		cleanPath = "/readyz"
+	} else if !strings.HasPrefix(cleanPath, "/") {
+		cleanPath = "/" + cleanPath
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil || strings.TrimSpace(port) == "" {
+		return "http://127.0.0.1:8080" + cleanPath
+	}
+	switch strings.TrimSpace(host) {
+	case "", "0.0.0.0", "::":
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, port) + cleanPath
+}
+
+func runHealthcheck(targetURL string, timeout time.Duration) error {
+	client := &http.Client{Timeout: timeout}
+	resp, err := client.Get(targetURL)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("GET %s returned status %d", targetURL, resp.StatusCode)
+	}
+	return nil
 }
 
 func cleanupStaleUploadTempFiles(dir string, logger *slog.Logger) {

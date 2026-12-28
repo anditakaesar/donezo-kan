@@ -24,12 +24,19 @@ COPY --from=client-builder /src/client/dist/ ./internal/web/dist/
 RUN APP_VERSION="${VERSION:-$(tr -d '[:space:]' < /src/VERSION)}" \
     && CGO_ENABLED=0 GOOS=linux go build -trimpath \
        -ldflags="-s -w -X donezo-kanban/server/internal/version.Version=${APP_VERSION}" \
-       -o /out/kanban-server ./cmd/server
+       -o /out/kanban-server ./cmd/server \
+    && chmod 0755 /out/kanban-server
 
 # --- Stage 3: Minimal Non-Root Runtime Image ---
 FROM alpine:3.21
+ARG VERSION=dev
+LABEL org.opencontainers.image.title="Donezo Kanban" \
+      org.opencontainers.image.description="Self-hosted, multi-user, offline-first Kanban web application" \
+      org.opencontainers.image.version="${VERSION}"
+
 RUN apk add --no-cache ca-certificates tzdata \
-    && addgroup -S kanban && adduser -S -G kanban kanban
+    && addgroup -S kanban && adduser -S -G kanban kanban \
+    && mkdir -p /app && chmod 0755 /app
 USER kanban
 WORKDIR /app
 COPY --from=server-builder /out/kanban-server /app/kanban-server
@@ -40,5 +47,8 @@ ENV LISTEN_ADDR=0.0.0.0:8080 \
     SECURE_COOKIES=true \
     TRUST_PROXY_HEADERS=true \
     ALLOW_OPEN_SIGNUP=false
+
+HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=5 \
+  CMD ["/app/kanban-server", "healthcheck"]
 
 ENTRYPOINT ["/app/kanban-server"]

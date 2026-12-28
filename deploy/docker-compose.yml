@@ -1,0 +1,75 @@
+services:
+  migrate:
+    image: ${DONEZO_IMAGE:-ghcr.io/anditakaesar/donezo-kanban}:${APP_VERSION:-v0.1.0}
+    container_name: donezo_kanban_migrate
+    restart: "no"
+    user: "${APP_UID:-1000}:${APP_GID:-1000}"
+    env_file:
+      - .env
+    command: ["migrate"]
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    networks:
+      - internal
+
+  app:
+    image: ${DONEZO_IMAGE:-ghcr.io/anditakaesar/donezo-kanban}:${APP_VERSION:-v0.1.0}
+    container_name: donezo_kanban
+    restart: unless-stopped
+    user: "${APP_UID:-1000}:${APP_GID:-1000}"
+    env_file:
+      - .env
+    environment:
+      LISTEN_ADDR: 0.0.0.0:8080
+      METRICS_ADDR: 127.0.0.1:9090
+      SECURE_COOKIES: "true"
+      TRUST_PROXY_HEADERS: "true"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "/app/kanban-server", "healthcheck"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks:
+      - proxy
+      - internal
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=${TRAEFIK_NETWORK:-proxy}"
+      # Main HTTP(S) router with 27 MiB upload cap (matches 25 MiB ATTACHMENT_MAX_BYTES + multipart overhead)
+      - "traefik.http.routers.donezo_kanban.rule=Host(`${TRAEFIK_HOST}`)"
+      - "traefik.http.routers.donezo_kanban.entrypoints=websecure"
+      - "traefik.http.routers.donezo_kanban.tls=true"
+      - "traefik.http.routers.donezo_kanban.tls.certresolver=cloudflare"
+      - "traefik.http.routers.donezo_kanban.middlewares=crowdsec@file,donezo_kanban_limits@docker,donezo_kanban_hsts@docker"
+      - "traefik.http.routers.donezo_kanban.service=donezo_kanban"
+      # Dedicated WebSocket router (/ws) — omits buffering middleware so 101 Switching Protocols upgrades succeed
+      - "traefik.http.routers.donezo_kanban_ws.rule=Host(`${TRAEFIK_HOST}`) && PathPrefix(`/ws`)"
+      - "traefik.http.routers.donezo_kanban_ws.priority=100"
+      - "traefik.http.routers.donezo_kanban_ws.entrypoints=websecure"
+      - "traefik.http.routers.donezo_kanban_ws.tls=true"
+      - "traefik.http.routers.donezo_kanban_ws.tls.certresolver=cloudflare"
+      - "traefik.http.routers.donezo_kanban_ws.middlewares=crowdsec@file,donezo_kanban_hsts@docker"
+      - "traefik.http.routers.donezo_kanban_ws.service=donezo_kanban"
+      # Middlewares & upstream port
+      - "traefik.http.middlewares.donezo_kanban_limits.buffering.maxRequestBodyBytes=28311552"
+      - "traefik.http.middlewares.donezo_kanban_hsts.headers.stsSeconds=31536000"
+      - "traefik.http.middlewares.donezo_kanban_hsts.headers.stsIncludeSubdomains=true"
+      - "traefik.http.services.donezo_kanban.loadbalancer.server.port=8080"
+
+networks:
+  proxy:
+    external: true
+    name: ${TRAEFIK_NETWORK:-proxy}
+  internal:
+    external: true
+    name: ${DB_NETWORK:-internal}

@@ -163,7 +163,29 @@ GRANT CONNECT ON DATABASE kanban TO kanban_app;
 ```
 Embedded `goose` migrations run automatically on startup (or explicitly via `./bin/kanban-server migrate`).
 
-### 2. Reverse Proxy with HTTPS (Caddy)
+### 2. Docker Compose + Traefik + GHCR (Recommended for VM Deployments)
+Tagging and pushing a release (`v*`) to GitHub triggers [.github/workflows/release-image.yml](.github/workflows/release-image.yml), which verifies `VERSION` consistency, runs Go/client unit tests, and publishes `ghcr.io/<owner>/<repo>:<tag>` (plus `:latest` for stable releases) with the release version baked into both the Go binary and the `/account` UI.
+
+On your VM (with existing PostgreSQL 18, S3-compatible storage, and Traefik):
+```bash
+# 1. Copy production compose and environment template to your deployment directory
+cp deploy/docker-compose.yml /srv/donezo-kanban/docker-compose.yml
+cp deploy/.env.prod.example /srv/donezo-kanban/.env
+# Edit .env with TRAEFIK_HOST, APP_ORIGIN, DATABASE_URL, DB_NETWORK, and S3_* credentials
+
+# 2. Authenticate to GHCR if your package is private
+# echo "$GHCR_TOKEN" | docker login ghcr.io -u <github-username> --password-stdin
+
+# 3. Pull, run one-shot migrations, and start the app
+cd /srv/donezo-kanban
+docker compose pull && docker compose up -d
+docker compose ps
+docker exec donezo_kanban /app/kanban-server version
+```
+- `deploy/docker-compose.yml` uses a dedicated `migrate` init container (`service_completed_successfully`), a zero-dependency `/app/kanban-server healthcheck` probe against `/readyz`, a 27 MiB Traefik body limit on HTTP routes, and a dedicated `/ws` Traefik router without `buffering` so WebSocket upgrades succeed cleanly.
+- To upgrade to a new release, bump `APP_VERSION` in `.env` and run `docker compose pull && docker compose up -d`.
+
+### 3. Alternative: Reverse Proxy with HTTPS (Caddy) or Manual Container Build
 Copy [deploy/Caddyfile](deploy/Caddyfile) to `/etc/caddy/Caddyfile`, replace `kanban.example.com`, and run `./bin/kanban-server` on `127.0.0.1:8080`:
 ```bash
 APP_ORIGIN=https://kanban.example.com \
@@ -176,12 +198,12 @@ STORAGE_BACKEND=local \
 STORAGE_LOCAL_DIR=/var/lib/donezo-kanban/attachments \
 ./bin/kanban-server
 ```
-Containerized builds are supported via [deploy/Dockerfile](deploy/Dockerfile):
+Manual container builds are supported via [deploy/Dockerfile](deploy/Dockerfile):
 ```bash
-docker build -f deploy/Dockerfile -t donezo-kanban:latest .
+docker build -f deploy/Dockerfile --build-arg VERSION=v0.1.0 -t donezo-kanban:v0.1.0 .
 ```
 
-### 3. Health Checks & Monitoring
+### 4. Health Checks & Monitoring
 - **Liveness**: `GET /healthz` -> `200 {"status":"ok"}`
 - **Readiness**: `GET /readyz` -> verifies PostgreSQL ping + live `LISTEN/NOTIFY` dispatcher connectivity (`200` or `503`)
 - **Prometheus Metrics**: `GET http://127.0.0.1:9090/metrics` (keep bound to loopback / private network)
