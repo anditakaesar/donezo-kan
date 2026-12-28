@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version tag (defaults to repo VERSION file, e.g. v0.1.0)"
+        description: "Release version tag (defaults to repo VERSION file, e.g. v0.2.0)"
         required: false
         type: string
 
@@ -41,7 +41,7 @@ jobs:
       is_stable: ${{ steps.ver.outputs.is_stable }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
       - name: Resolve and validate release version
         id: ver
@@ -66,7 +66,7 @@ jobs:
           fi
 
           if [[ ! "$APP_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::Invalid release version '$APP_VERSION' (expected semver tag like v0.1.0)"
+            echo "::error::Invalid release version '$APP_VERSION' (expected semver tag like v0.2.0)"
             exit 1
           fi
 
@@ -81,7 +81,7 @@ jobs:
           echo "Resolved release version: $APP_VERSION (stable=$IS_STABLE)"
 
       - name: Set up Go
-        uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: server/go.mod
           cache-dependency-path: server/go.sum
@@ -95,7 +95,7 @@ jobs:
           go test -count=1 -race ./...
 
       - name: Set up Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: "22"
           cache: npm
@@ -119,13 +119,13 @@ jobs:
       packages: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
+        uses: docker/setup-buildx-action@4d04d5d9486b7bd6fa91e7baf45bbb4f8b9deedd # v4.0.0
 
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@74a5d142397b4f367a81961eba4e8cd7edddf772 # v3.4.0
+        uses: docker/login-action@9780f0c4404c2636c2133adb794cea0b8fef0854 # v4.1.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -139,7 +139,7 @@ jobs:
 
       - name: Extract Docker metadata
         id: meta
-        uses: docker/metadata-action@c1e51972afc2121e065aed6d45c65596fe445f3f # v5.8.0
+        uses: docker/metadata-action@369eb591f429131d68393e60feb13d2943ed4c6e # v6.2.0
         with:
           images: ${{ steps.repo.outputs.image }}
           tags: |
@@ -147,7 +147,7 @@ jobs:
             type=raw,value=latest,enable=${{ needs.verify.outputs.is_stable == 'true' }}
 
       - name: Build and push container image
-        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        uses: docker/build-push-action@48aba3b46d1b1fec44ebb721609de3309fe6254b # v7.3.0
         with:
           context: .
           file: deploy/Dockerfile
@@ -159,3 +159,82 @@ jobs:
             VERSION=${{ needs.verify.outputs.version }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  github-release:
+    name: Create GitHub Release
+    needs: [verify, publish-image]
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Package deploy bundle
+        shell: bash
+        env:
+          TAG: ${{ needs.verify.outputs.version }}
+        run: |
+          set -euo pipefail
+          BUNDLE="donezo-kanban-${TAG}-deploy.tar.gz"
+          tar -czf "${BUNDLE}" \
+            -C deploy docker-compose.yml Caddyfile .env.prod.example \
+            -C .. RELEASE.md README.md
+          sha256sum "${BUNDLE}" > "${BUNDLE}.sha256"
+          echo "BUNDLE=${BUNDLE}" >> "$GITHUB_ENV"
+
+      - name: Determine release metadata
+        id: rel
+        shell: bash
+        env:
+          TAG: ${{ needs.verify.outputs.version }}
+          IS_STABLE: ${{ needs.verify.outputs.is_stable }}
+        run: |
+          set -euo pipefail
+          REPO_LOWER="$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')"
+          if [[ "${IS_STABLE}" == "true" ]]; then
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          fi
+
+          {
+            echo "### Container Image (GHCR)"
+            echo "- Image (runs both \`migrate\` and \`app\`): \`ghcr.io/${REPO_LOWER}:${TAG}\`"
+            if [[ "${IS_STABLE}" == "true" ]]; then
+              echo "- Latest stable alias: \`ghcr.io/${REPO_LOWER}:latest\`"
+            fi
+            echo ""
+            echo "### Quick Deploy (VPS · Docker Compose + Traefik)"
+            echo '```bash'
+            echo "sha256sum -c ${BUNDLE}.sha256"
+            echo "tar -xzf ${BUNDLE}"
+            echo "cp .env.prod.example .env   # fill in TRAEFIK_HOST, APP_ORIGIN, DATABASE_URL, and S3_* secrets"
+            echo "APP_VERSION=${TAG} docker compose pull"
+            echo "APP_VERSION=${TAG} docker compose up -d"
+            echo '```'
+
+            NOTES="$(awk -v tag="## ${TAG}" '
+              index($0, tag) == 1 { in_section = 1; next }
+              in_section && /^## v/ { exit }
+              in_section { print }
+            ' RELEASE.md | sed -e '$ { /^---$/d; }')"
+            if [[ -n "${NOTES}" ]]; then
+              echo ""
+              echo "---"
+              printf '%s\n' "${NOTES}"
+            fi
+          } > release-notes.md
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@b4309332981a82ec1c5618f44dd2e27cc8bfbfda # v3.0.0
+        with:
+          tag_name: ${{ needs.verify.outputs.version }}
+          name: Donezo Kanban ${{ needs.verify.outputs.version }}
+          prerelease: ${{ steps.rel.outputs.prerelease == 'true' }}
+          generate_release_notes: true
+          body_path: release-notes.md
+          files: |
+            ${{ env.BUNDLE }}
+            ${{ env.BUNDLE }}.sha256

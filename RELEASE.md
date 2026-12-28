@@ -1,5 +1,30 @@
 # Release Notes
 
+## v0.2.0 (2026-12-28)
+
+Theme selection with dark modes, per-project backgrounds, inline paste-to-attach images, mobile navigation & canvas UX upgrades, and full-stack Audit Round 2 security and sync hardening.
+
+### New Features & UX Improvements
+- **Professional Theme Palette + 2 Dark Modes**: Added 6 browser-persisted themes (`Executive Slate` default, `Nordic Frost`, `Warm Alabaster`, `Forest Harbor`, plus dark modes `Obsidian Carbon` and `Midnight Indigo`) accessible from both the TopBar quick palette menu and `/account` → Preferences (`Appearance & Theme`), synced across tabs with zero-flash CSP-safe initialization.
+- **Per-Project Background Color**: Added reversible migration `00008_project_background.sql` (`projects.background_color`) with strict `#RRGGBB` backend validation, a `ProjectBackgroundPicker` (Theme Default + 10 curated swatches + custom color picker), blocky mini-Kanban cover artwork on project list cards, automatic light/dark toolbar contrast on the board canvas, and a quick **Project Background** action in the board `...` menu.
+- **Expanded 12 List Color Presets**: Expanded Kanban list column color options from 6 to 12 curated tones (`Neutral`, `Warm Stone`, `Soft Rose`, `Soft Coral`, `Soft Amber`, `Soft Sage`, `Soft Mint`, `Soft Teal`, `Soft Sky`, `Soft Periwinkle`, `Soft Lavender`, `Soft Slate`) with matching light/dark-mode CSS variables and a 6×2 swatch grid.
+- **Inline First-Party Images & Paste-to-Attach**: Paste (`Ctrl+V` / `Cmd+V`), drag-and-drop, or pick PNG/JPG/WebP/GIF images directly inside **Card Descriptions** and **Comments** (new & edit) when online, auto-uploading as regular card attachments and rendering strictly allowlisted first-party `/api/boards/<uuid>/cards/<uuid>/attachments/<uuid>/download?inline=1` URLs with click-to-lightbox and an **Insert** button on existing image attachments.
+- **Click-and-Drag Horizontal Board Canvas Scrolling**: Left-click and drag empty space around/below columns on the desktop board canvas to pan horizontally without interfering with `@dnd-kit` card/list dragging.
+- **Fixed "Boards" Header Navigation & Mobile UI Polish**: Replaced the single-board short-circuit with a grouped **Jump to Board** switcher (jumping directly only when 1 project has 1 board), added a blocky `< md` mobile navigation menu, collapsed mobile board filters into a toggleable drawer, and refined mobile Timeline and Account layouts.
+
+### Security, Sync & Reliability Fixes (Audit Round 2 — [`docs/security-audit.md`](docs/security-audit.md))
+- **Slow-POST DoS & Keep-Alive Deadline Hardening (`S1`)**: Set both `SetReadDeadline` and `SetWriteDeadline` on `/api/*` routes (`30s` standard, `2m` attachments), cleared both on return for keep-alive sockets, and cleared residual deadlines prior to `GET /ws` upgrade.
+- **URL Sanitizer Hardening (`S2`)**: Blocked WHATWG backslash and ASCII control-character normalization bypasses (`/\evil.com`, `/\t/evil.com`) in `sanitizeMarkdownUrl` and `sanitizeNextPath`.
+- **Quota & RBAC Concurrency Hardening (`S3`, `S4`, `B3`, `B6`, `B8`)**: Upgraded parent locks to `FOR NO KEY UPDATE` to enforce `ATTACHMENT_MAX_PER_CARD` and `MaxCustomFieldsPerGroup` under contention; enforced `users.is_deactivated = false` inside `ResolveBoardAccess` and `ResolveProjectRole`; enforced canonical parent-to-child row-lock ordering (`cards -> custom_field_groups -> custom_fields`) to eliminate deadlocks; validated `startDate <= dueDate` after per-field LWW merge; and wrapped `UpdateProject` in `db.WithTx` with `FOR UPDATE`.
+- **Offline-First Sync Engine Reliability (`B1`, `B2`, `B4`, `B5`)**: Guarded outbox flush gap catch-up against skipping remote events or resurrecting revoked boards; added cross-tab `AUTH_RESUMED` broadcast to fix multi-tab re-auth deadlocks; observed incoming remote & cross-tab HLCs for LWW causality; prevented stale `refreshBoardSnapshot` calls from regressing `lastSeq`; and guarded `runFlushLoop` against post-`stop()` IndexedDB writes.
+- **`CardDetailModal` Editor Fixes (`B7`)**: Prevented remote WebSocket updates from clobbering active description/title drafts, prevented cross-card upload leaks on linked-card navigation, fixed JS `$`-pattern expansion on filenames containing `$`, and prevented non-image drops from navigating the browser tab away.
+- **CI Release Pipeline Hardening (`S5`)**: Added top-level `permissions: { contents: read }`, pinned all 7 GitHub Actions in `.github/workflows/release-image.yml` to verified 40-char commit SHAs, and added a `postgres:18-alpine` service container with `TEST_DATABASE_URL` so all Go integration tests run before publishing GHCR images.
+
+### Database Migrations Added
+- `00008_project_background.sql` — Adds nullable `projects.background_color text` (fully reversible).
+
+---
+
 ## v0.1.1 (2026-12-28)
 
 Production container deployment, automated GHCR image releases, and runtime healthcheck hardening.
