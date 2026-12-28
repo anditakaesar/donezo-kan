@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	stdsync "sync"
 	"testing"
 	"time"
 
@@ -306,5 +307,131 @@ func TestControlRevocationEventsAndProjectSoftDelete(t *testing.T) {
 	}
 	if _, ok, err := auth.ResolveBoardAccess(ctx, pool, board1.ID, owner); err != nil || ok {
 		t.Fatalf("soft-deleted project must deny ResolveBoardAccess: ok=%v err=%v", ok, err)
+	}
+}
+
+func TestProjectBackgroundColorValidationAndUpdates(t *testing.T) {
+	pool, _ := setupProjectsTestDB(t)
+	svc := NewService(pool)
+	ctx := context.Background()
+
+	owner := insertTestUser(t, pool, "bg-owner@example.com", "BG Owner", false)
+	member := insertTestUser(t, pool, "bg-member@example.com", "BG Member", false)
+
+	// Invalid hex color rejected on create.
+	bad := "red; background:url(javascript:alert(1))"
+	if _, err := svc.CreateProject(ctx, owner, "Bad BG", nil, &bad); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("expected ErrInvalidInput for invalid background color, got %v", err)
+	}
+
+	// Valid lowercase hex normalized to uppercase on create and returned by ListProjects.
+	initial := "#1e293b"
+	proj, err := svc.CreateProject(ctx, owner, "Styled Project", nil, &initial)
+	if err != nil {
+		t.Fatalf("CreateProject with background color: %v", err)
+	}
+	if proj.BackgroundColor == nil || *proj.BackgroundColor != "#1E293B" {
+		t.Fatalf("expected normalized #1E293B, got %v", proj.BackgroundColor)
+	}
+
+	if _, err := svc.AddProjectMember(ctx, owner, proj.ID, &member, "", model.ProjectRoleMember); err != nil {
+		t.Fatalf("AddProjectMember: %v", err)
+	}
+
+	// Regular member cannot update project background.
+	nextHex := "#0f3d5e"
+	if _, err := svc.UpdateProject(ctx, member, proj.ID, ProjectPatch{
+		BackgroundColor:    &nextHex,
+		HasBackgroundColor: true,
+	}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("expected ErrForbidden for regular member background update, got %v", err)
+	}
+
+	// Updating name only preserves existing backgroundColor.
+	renamed := "Styled Project Renamed"
+	updated, err := svc.UpdateProject(ctx, owner, proj.ID, ProjectPatch{Name: &renamed})
+	if err != nil {
+		t.Fatalf("UpdateProject name only: %v", err)
+	}
+	if updated.BackgroundColor == nil || *updated.BackgroundColor != "#1E293B" {
+		t.Fatalf("expected backgroundColor preserved as #1E293B, got %v", updated.BackgroundColor)
+	}
+
+	// Updating backgroundColor to another valid hex updates and normalizes it.
+	updated, err = svc.UpdateProject(ctx, owner, proj.ID, ProjectPatch{
+		BackgroundColor:    &nextHex,
+		HasBackgroundColor: true,
+	})
+	if err != nil {
+		t.Fatalf("UpdateProject backgroundColor: %v", err)
+	}
+	if updated.BackgroundColor == nil || *updated.BackgroundColor != "#0F3D5E" {
+		t.Fatalf("expected #0F3D5E, got %v", updated.BackgroundColor)
+	}
+
+	// ListProjects returns the updated backgroundColor.
+	list, err := svc.ListProjects(ctx, owner)
+	if err != nil || len(list) != 1 || list[0].BackgroundColor == nil || *list[0].BackgroundColor != "#0F3D5E" {
+		t.Fatalf("ListProjects mismatch: err=%v list=%+v", err, list)
+	}
+
+	// Explicitly setting nil resets backgroundColor back to Theme Default (nil).
+	updated, err = svc.UpdateProject(ctx, owner, proj.ID, ProjectPatch{
+		BackgroundColor:    nil,
+		HasBackgroundColor: true,
+	})
+	if err != nil {
+		t.Fatalf("UpdateProject reset backgroundColor: %v", err)
+	}
+	if updated.BackgroundColor != nil {
+		t.Fatalf("expected nil backgroundColor after reset, got %q", *updated.BackgroundColor)
+	}
+}
+
+func TestConcurrentUpdateProjectPreservesDisjointFields(t *testing.T) {
+	pool, _ := setupProjectsTestDB(t)
+	svc := NewService(pool)
+	ctx := context.Background()
+
+	owner := insertTestUser(t, pool, "conc-proj-owner@example.com", "Owner", false)
+	proj, err := svc.CreateProject(ctx, owner, "Initial Name", nil)
+	if err != nil {
+		t.Fatalf("CreateProject: %v", err)
+	}
+
+	nextName := "Updated Name"
+	nextBG := "#1E293B"
+	var wg stdsync.WaitGroup
+	startCh := make(chan struct{})
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		<-startCh
+		if _, err := svc.UpdateProject(ctx, owner, proj.ID, ProjectPatch{Name: &nextName}); err != nil {
+			t.Errorf("concurrent name update failed: %v", err)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		<-startCh
+		if _, err := svc.UpdateProject(ctx, owner, proj.ID, ProjectPatch{
+			BackgroundColor:    &nextBG,
+			HasBackgroundColor: true,
+		}); err != nil {
+			t.Errorf("concurrent background update failed: %v", err)
+		}
+	}()
+	close(startCh)
+	wg.Wait()
+
+	list, err := svc.ListProjects(ctx, owner)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("ListProjects: err=%v len=%d", err, len(list))
+	}
+	if list[0].Name != nextName {
+		t.Fatalf("lost name update: got %q, want %q", list[0].Name, nextName)
+	}
+	if list[0].BackgroundColor == nil || *list[0].BackgroundColor != nextBG {
+		t.Fatalf("lost backgroundColor update: got %v, want %q", list[0].BackgroundColor, nextBG)
 	}
 }

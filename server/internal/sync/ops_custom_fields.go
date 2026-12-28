@@ -416,6 +416,22 @@ func handleCustomFieldGroupUpdated(ctx context.Context, tx pgx.Tx, oc opContext,
 		return opOutcome{}, err
 	}
 
+	cardID, exists, err := peekCustomFieldGroupCardID(ctx, tx, oc.boardID, p.GroupID)
+	if err != nil {
+		return opOutcome{}, err
+	}
+	if !exists {
+		return opOutcome{won: false, reason: ReasonEntityDeleted}, nil
+	}
+	// Canonical lock order: cards (FOR SHARE) -> custom_field_groups (FOR UPDATE).
+	cardActive, err := ensureCardActiveShareLock(ctx, tx, oc.boardID, cardID)
+	if err != nil {
+		return opOutcome{}, err
+	}
+	if !cardActive {
+		return opOutcome{won: false, reason: ReasonParentDeleted}, nil
+	}
+
 	cur, _, nHLC, exists, err := scanCustomFieldGroupRawForUpdate(ctx, tx, oc.boardID, p.GroupID)
 	if err != nil {
 		return opOutcome{}, err
@@ -425,13 +441,6 @@ func handleCustomFieldGroupUpdated(ctx context.Context, tx pgx.Tx, oc opContext,
 	}
 	if cur.DeletedAt != nil {
 		return opOutcome{won: false, reason: ReasonEntityDeleted, currentEntity: cur}, nil
-	}
-	cardActive, err := ensureCardActiveShareLock(ctx, tx, oc.boardID, cur.CardID)
-	if err != nil {
-		return opOutcome{}, err
-	}
-	if !cardActive {
-		return opOutcome{won: false, reason: ReasonParentDeleted, currentEntity: cur}, nil
 	}
 	if !hlc.Wins(oc.packedHLC, oc.actorID, nHLC, cur.NameActorID) {
 		return opOutcome{won: false, reason: ReasonLWWStale, currentEntity: cur}, nil
@@ -472,6 +481,22 @@ func handleCustomFieldGroupMoved(ctx context.Context, tx pgx.Tx, oc opContext, r
 		return opOutcome{}, fmt.Errorf("%w: invalid position", ErrInvalidPayload)
 	}
 
+	cardID, exists, err := peekCustomFieldGroupCardID(ctx, tx, oc.boardID, p.GroupID)
+	if err != nil {
+		return opOutcome{}, err
+	}
+	if !exists {
+		return opOutcome{won: false, reason: ReasonEntityDeleted}, nil
+	}
+	// Canonical lock order: cards (FOR SHARE) -> custom_field_groups (FOR UPDATE).
+	cardActive, err := ensureCardActiveShareLock(ctx, tx, oc.boardID, cardID)
+	if err != nil {
+		return opOutcome{}, err
+	}
+	if !cardActive {
+		return opOutcome{won: false, reason: ReasonParentDeleted}, nil
+	}
+
 	cur, pHLC, _, exists, err := scanCustomFieldGroupRawForUpdate(ctx, tx, oc.boardID, p.GroupID)
 	if err != nil {
 		return opOutcome{}, err
@@ -481,13 +506,6 @@ func handleCustomFieldGroupMoved(ctx context.Context, tx pgx.Tx, oc opContext, r
 	}
 	if cur.DeletedAt != nil {
 		return opOutcome{won: false, reason: ReasonEntityDeleted, currentEntity: cur}, nil
-	}
-	cardActive, err := ensureCardActiveShareLock(ctx, tx, oc.boardID, cur.CardID)
-	if err != nil {
-		return opOutcome{}, err
-	}
-	if !cardActive {
-		return opOutcome{won: false, reason: ReasonParentDeleted, currentEntity: cur}, nil
 	}
 	if !hlc.Wins(oc.packedHLC, oc.actorID, pHLC, cur.PlacementActorID) {
 		return opOutcome{won: false, reason: ReasonLWWStale, currentEntity: cur}, nil
@@ -530,6 +548,22 @@ func handleCustomFieldGroupDeleted(ctx context.Context, tx pgx.Tx, oc opContext,
 		return opOutcome{}, fmt.Errorf("%w: groupId is required", ErrInvalidPayload)
 	}
 
+	cardID, exists, err := peekCustomFieldGroupCardID(ctx, tx, oc.boardID, p.GroupID)
+	if err != nil {
+		return opOutcome{}, err
+	}
+	if !exists {
+		return opOutcome{won: false, reason: ReasonEntityDeleted}, nil
+	}
+	// Canonical lock order: cards (FOR SHARE) -> custom_field_groups (FOR UPDATE) -> custom_fields.
+	cardActive, err := ensureCardActiveShareLock(ctx, tx, oc.boardID, cardID)
+	if err != nil {
+		return opOutcome{}, err
+	}
+	if !cardActive {
+		return opOutcome{won: false, reason: ReasonParentDeleted}, nil
+	}
+
 	cur, _, _, exists, err := scanCustomFieldGroupRawForUpdate(ctx, tx, oc.boardID, p.GroupID)
 	if err != nil {
 		return opOutcome{}, err
@@ -539,13 +573,6 @@ func handleCustomFieldGroupDeleted(ctx context.Context, tx pgx.Tx, oc opContext,
 	}
 	if cur.DeletedAt != nil {
 		return opOutcome{won: false, reason: ReasonEntityDeleted, currentEntity: cur}, nil
-	}
-	cardActive, err := ensureCardActiveShareLock(ctx, tx, oc.boardID, cur.CardID)
-	if err != nil {
-		return opOutcome{}, err
-	}
-	if !cardActive {
-		return opOutcome{won: false, reason: ReasonParentDeleted, currentEntity: cur}, nil
 	}
 
 	if err := tx.QueryRow(ctx, `
@@ -607,7 +634,9 @@ func handleCustomFieldCreated(ctx context.Context, tx pgx.Tx, oc opContext, raw 
 		return opOutcome{}, fmt.Errorf("%w: invalid position", ErrInvalidPayload)
 	}
 
-	groupActive, err := ensureCustomFieldGroupAndCardActiveShareLock(ctx, tx, oc.boardID, p.GroupID)
+	// Canonical lock order: cards (FOR SHARE) -> custom_field_groups (FOR NO KEY UPDATE)
+	// so concurrent CUSTOM_FIELD_CREATED ops serialize on MaxCustomFieldsPerGroup.
+	groupActive, err := ensureCustomFieldGroupAndCardActiveLock(ctx, tx, oc.boardID, p.GroupID, true)
 	if err != nil {
 		return opOutcome{}, err
 	}
@@ -682,6 +711,22 @@ func handleCustomFieldUpdated(ctx context.Context, tx pgx.Tx, oc opContext, raw 
 		return opOutcome{}, fmt.Errorf("%w: at least one field must be provided", ErrInvalidPayload)
 	}
 
+	groupID, exists, err := peekCustomFieldGroupID(ctx, tx, oc.boardID, p.FieldID)
+	if err != nil {
+		return opOutcome{}, err
+	}
+	if !exists {
+		return opOutcome{won: false, reason: ReasonEntityDeleted}, nil
+	}
+	// Canonical lock order: cards (FOR SHARE) -> custom_field_groups (FOR SHARE) -> custom_fields (FOR UPDATE).
+	groupActive, err := ensureCustomFieldGroupAndCardActiveLock(ctx, tx, oc.boardID, groupID, false)
+	if err != nil {
+		return opOutcome{}, err
+	}
+	if !groupActive {
+		return opOutcome{won: false, reason: ReasonParentDeleted}, nil
+	}
+
 	cur, nHLC, vHLC, sHLC, exists, err := scanCustomFieldRawForUpdate(ctx, tx, oc.boardID, p.FieldID)
 	if err != nil {
 		return opOutcome{}, err
@@ -691,14 +736,6 @@ func handleCustomFieldUpdated(ctx context.Context, tx pgx.Tx, oc opContext, raw 
 	}
 	if cur.DeletedAt != nil {
 		return opOutcome{won: false, reason: ReasonEntityDeleted, currentEntity: cur}, nil
-	}
-
-	groupActive, err := ensureCustomFieldGroupAndCardActiveShareLock(ctx, tx, oc.boardID, cur.GroupID)
-	if err != nil {
-		return opOutcome{}, err
-	}
-	if !groupActive {
-		return opOutcome{won: false, reason: ReasonParentDeleted, currentEntity: cur}, nil
 	}
 
 	anyWon := false
@@ -781,6 +818,22 @@ func handleCustomFieldDeleted(ctx context.Context, tx pgx.Tx, oc opContext, raw 
 		return opOutcome{}, fmt.Errorf("%w: fieldId is required", ErrInvalidPayload)
 	}
 
+	groupID, exists, err := peekCustomFieldGroupID(ctx, tx, oc.boardID, p.FieldID)
+	if err != nil {
+		return opOutcome{}, err
+	}
+	if !exists {
+		return opOutcome{won: false, reason: ReasonEntityDeleted}, nil
+	}
+	// Canonical lock order: cards (FOR SHARE) -> custom_field_groups (FOR SHARE) -> custom_fields (FOR UPDATE).
+	groupActive, err := ensureCustomFieldGroupAndCardActiveLock(ctx, tx, oc.boardID, groupID, false)
+	if err != nil {
+		return opOutcome{}, err
+	}
+	if !groupActive {
+		return opOutcome{won: false, reason: ReasonParentDeleted}, nil
+	}
+
 	cur, _, _, _, exists, err := scanCustomFieldRawForUpdate(ctx, tx, oc.boardID, p.FieldID)
 	if err != nil {
 		return opOutcome{}, err
@@ -790,14 +843,6 @@ func handleCustomFieldDeleted(ctx context.Context, tx pgx.Tx, oc opContext, raw 
 	}
 	if cur.DeletedAt != nil {
 		return opOutcome{won: false, reason: ReasonEntityDeleted, currentEntity: cur}, nil
-	}
-
-	groupActive, err := ensureCustomFieldGroupAndCardActiveShareLock(ctx, tx, oc.boardID, cur.GroupID)
-	if err != nil {
-		return opOutcome{}, err
-	}
-	if !groupActive {
-		return opOutcome{won: false, reason: ReasonParentDeleted, currentEntity: cur}, nil
 	}
 
 	if err := tx.QueryRow(ctx, `
@@ -824,26 +869,75 @@ func handleCustomFieldDeleted(ctx context.Context, tx pgx.Tx, oc opContext, raw 
 
 // --- Helpers & Rebalancing ---
 
-func ensureCustomFieldGroupAndCardActiveShareLock(ctx context.Context, tx pgx.Tx, boardID, groupID uuid.UUID) (bool, error) {
-	var exists bool
+func peekCustomFieldGroupCardID(ctx context.Context, tx pgx.Tx, boardID, groupID uuid.UUID) (uuid.UUID, bool, error) {
+	var cardID uuid.UUID
 	err := tx.QueryRow(ctx, `
+		SELECT card_id
+		FROM custom_field_groups
+		WHERE id = $1 AND board_id = $2
+	`, groupID, boardID).Scan(&cardID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, false, nil
+	}
+	if err != nil {
+		return uuid.Nil, false, fmt.Errorf("peek custom_field_group card_id: %w", err)
+	}
+	return cardID, true, nil
+}
+
+func peekCustomFieldGroupID(ctx context.Context, tx pgx.Tx, boardID, fieldID uuid.UUID) (uuid.UUID, bool, error) {
+	var groupID uuid.UUID
+	err := tx.QueryRow(ctx, `
+		SELECT group_id
+		FROM custom_fields
+		WHERE id = $1 AND board_id = $2
+	`, fieldID, boardID).Scan(&groupID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, false, nil
+	}
+	if err != nil {
+		return uuid.Nil, false, fmt.Errorf("peek custom_field group_id: %w", err)
+	}
+	return groupID, true, nil
+}
+
+// ensureCustomFieldGroupAndCardActiveLock acquires locks strictly in canonical parent-to-child order:
+// cards (FOR SHARE) -> custom_field_groups (FOR SHARE or FOR NO KEY UPDATE).
+func ensureCustomFieldGroupAndCardActiveLock(ctx context.Context, tx pgx.Tx, boardID, groupID uuid.UUID, forNoKeyUpdate bool) (bool, error) {
+	cardID, exists, err := peekCustomFieldGroupCardID(ctx, tx, boardID, groupID)
+	if err != nil {
+		return false, err
+	}
+	if !exists {
+		return false, nil
+	}
+	cardActive, err := ensureCardActiveShareLock(ctx, tx, boardID, cardID)
+	if err != nil {
+		return false, err
+	}
+	if !cardActive {
+		return false, nil
+	}
+
+	query := `
 		SELECT true
-		FROM custom_field_groups g
-		JOIN cards c ON c.id = g.card_id AND c.board_id = g.board_id
-		JOIN lists l ON l.id = c.list_id AND l.board_id = c.board_id
-		WHERE g.id = $1 AND g.board_id = $2
-		  AND g.deleted_at IS NULL
-		  AND c.deleted_at IS NULL AND c.archived_at IS NULL
-		  AND l.deleted_at IS NULL AND l.is_archive = false
-		FOR SHARE OF g, c
-	`, groupID, boardID).Scan(&exists)
+		FROM custom_field_groups
+		WHERE id = $1 AND board_id = $2 AND card_id = $3 AND deleted_at IS NULL
+	`
+	if forNoKeyUpdate {
+		query += ` FOR NO KEY UPDATE`
+	} else {
+		query += ` FOR SHARE`
+	}
+	var groupActive bool
+	err = tx.QueryRow(ctx, query, groupID, boardID, cardID).Scan(&groupActive)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("share-lock custom_field_group and card: %w", err)
+		return false, fmt.Errorf("lock custom_field_group: %w", err)
 	}
-	return exists, nil
+	return groupActive, nil
 }
 
 func scanBaseCustomFieldGroupRawForUpdate(ctx context.Context, tx pgx.Tx, boardID, baseGroupID uuid.UUID) (model.BaseCustomFieldGroup, int64, bool, error) {

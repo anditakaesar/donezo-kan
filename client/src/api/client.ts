@@ -225,13 +225,21 @@ export class ApiClient {
     return this.request<{ projects: ProjectSummary[] }>('GET', '/api/projects');
   }
 
-  createProject(input: { name: string; description?: string | null }): Promise<{ project: ProjectSummary }> {
+  createProject(input: {
+    name: string;
+    description?: string | null;
+    backgroundColor?: string | null;
+  }): Promise<{ project: ProjectSummary }> {
     return this.request<{ project: ProjectSummary }>('POST', '/api/projects', input);
   }
 
   updateProject(
     projectId: string,
-    input: { name?: string; description?: string | null },
+    input: {
+      name?: string;
+      description?: string | null;
+      backgroundColor?: string | null;
+    },
   ): Promise<{ project: ProjectSummary }> {
     return this.request<{ project: ProjectSummary }>(
       'PATCH',

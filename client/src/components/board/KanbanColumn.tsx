@@ -243,7 +243,7 @@ export function KanbanColumn({
                   <p className="text-[10px] font-semibold uppercase tracking-wider text-text-muted mb-2">
                     List color
                   </p>
-                  <div className="flex items-center gap-2">
+                  <div className="grid grid-cols-6 gap-2">
                     {LIST_COLOR_PRESETS.map((p) => {
                       const active = preset.hex.toUpperCase() === p.hex.toUpperCase();
                       return (

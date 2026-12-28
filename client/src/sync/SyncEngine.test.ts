@@ -378,4 +378,211 @@ describe('SyncEngine', () => {
       await deleteUserDatabase(userId);
     }
   });
+
+  it('does NOT skip missed remote events when gap catch-up fails transiently during flushOutbox (B1)', async () => {
+    const userId = `u-b1-gap-${crypto.randomUUID()}`;
+    const api = new ApiClient();
+    vi.spyOn(api, 'getBoardSnapshot').mockResolvedValue(makeSnapshot(1));
+    vi.spyOn(api, 'applyBoardOp').mockResolvedValue({
+      won: true,
+      serverTimeMs: 1798372805000,
+      events: [
+        {
+          boardId: BOARD_ID,
+          seq: 4, // Gap: missing seq 2..3
+          type: 'LIST_UPDATED',
+          payload: {
+            list: { ...makeSnapshot(1).lists[0], title: 'Local Edit' },
+          },
+          actorUserId: userId,
+          clientId: 'c1',
+          createdAt: ISO,
+        },
+      ],
+    });
+    vi.spyOn(api, 'getBoardEvents').mockRejectedValue(new TypeError('network down'));
+
+    const engine = new SyncEngine({ userId, api, enableWebSocket: false });
+    try {
+      await engine.start();
+      await engine.openBoard(BOARD_ID);
+      await engine.enqueueOp(BOARD_ID, 'LIST_UPDATED', { listId: 'list-1', title: 'Local Edit' });
+      await engine.flushOutbox(BOARD_ID);
+
+      // Snapshot must remain at lastSeq=1 (never jump over missing 2..3) and op must remain queued!
+      const st = engine.getBoardStateSnapshot(BOARD_ID);
+      expect(st.snapshot?.lastSeq).toBe(1);
+      expect(st.pendingOps).toHaveLength(1);
+    } finally {
+      engine.stop();
+      await deleteUserDatabase(userId);
+    }
+  });
+
+  it('does NOT resurrect a revoked board in IndexedDB if gap catch-up hits 403 (B1)', async () => {
+    const userId = `u-b1-revoke-${crypto.randomUUID()}`;
+    const api = new ApiClient();
+    vi.spyOn(api, 'getBoardSnapshot').mockResolvedValue(makeSnapshot(1));
+    vi.spyOn(api, 'applyBoardOp').mockResolvedValue({
+      won: true,
+      serverTimeMs: 1798372805000,
+      events: [
+        {
+          boardId: BOARD_ID,
+          seq: 3,
+          type: 'LIST_UPDATED',
+          payload: { list: { ...makeSnapshot(1).lists[0], title: 'Race Edit' } },
+          actorUserId: userId,
+          clientId: 'c1',
+          createdAt: ISO,
+        },
+      ],
+    });
+    vi.spyOn(api, 'getBoardEvents').mockRejectedValue(
+      new ApiError(403, 'FORBIDDEN_BOARD_READ', 'Revoked'),
+    );
+
+    const engine = new SyncEngine({ userId, api, enableWebSocket: false });
+    try {
+      await engine.start();
+      await engine.openBoard(BOARD_ID);
+      await engine.enqueueOp(BOARD_ID, 'LIST_UPDATED', { listId: 'list-1', title: 'Race Edit' });
+      await engine.flushOutbox(BOARD_ID);
+
+      expect(engine.getBoardStateSnapshot(BOARD_ID).revoked).toBe(true);
+      const verifyStore = new SyncIDB(userId);
+      expect(await verifyStore.getBoardSnapshot(BOARD_ID)).toBeUndefined();
+      expect(await verifyStore.listOutboxOps(BOARD_ID)).toEqual([]);
+      verifyStore.close();
+    } finally {
+      engine.stop();
+      await deleteUserDatabase(userId);
+    }
+  });
+
+  it('resumes paused leader tab when a peer broadcasts AUTH_RESUMED after follower re-auth (B2)', async () => {
+    const userId = `u-b2-reauth-${crypto.randomUUID()}`;
+    const api = new ApiClient();
+    vi.spyOn(api, 'getBoardSnapshot').mockResolvedValue(makeSnapshot(1));
+
+    let reject401 = true;
+    vi.spyOn(api, 'applyBoardOp').mockImplementation(async (_boardId, op: OpRequest) => {
+      if (reject401) {
+        throw new ApiError(401, 'UNAUTHORIZED', 'Expired');
+      }
+      return {
+        won: true,
+        serverTimeMs: 1798372820000,
+        events: [
+          {
+            boardId: BOARD_ID,
+            seq: 2,
+            type: 'LIST_UPDATED',
+            payload: { list: { ...makeSnapshot(1).lists[0], title: 'Flushed Via Peer Reauth' } },
+            actorUserId: userId,
+            clientId: op.clientId,
+            createdAt: ISO,
+          },
+        ],
+      };
+    });
+
+    const engine = new SyncEngine({ userId, api, enableWebSocket: false });
+    try {
+      await engine.start();
+      await engine.openBoard(BOARD_ID);
+      await engine.enqueueOp(BOARD_ID, 'LIST_UPDATED', {
+        listId: 'list-1',
+        title: 'Flushed Via Peer Reauth',
+      });
+      await engine.flushOutbox(BOARD_ID);
+      expect(engine.getStatusSnapshot().authState).toBe('reauth_required');
+      expect(engine.getBoardStateSnapshot(BOARD_ID).pendingOps).toHaveLength(1);
+
+      // Simulate follower tab broadcasting AUTH_RESUMED after re-authenticating the same user.
+      reject401 = false;
+      await (
+        engine as unknown as { handlePeerMessage: (msg: unknown) => Promise<void> }
+      ).handlePeerMessage({
+        type: 'AUTH_RESUMED',
+        tabId: 'follower-tab',
+        userId,
+      });
+
+      expect(engine.getStatusSnapshot().authState).toBe('authenticated');
+      expect(engine.getBoardStateSnapshot(BOARD_ID).pendingOps).toHaveLength(0);
+      expect(engine.getBoardStateSnapshot(BOARD_ID).snapshot?.lists[0].title).toBe(
+        'Flushed Via Peer Reauth',
+      );
+    } finally {
+      engine.stop();
+      await deleteUserDatabase(userId);
+    }
+  });
+
+  it('observes remote HLCs from snapshots so subsequent local writes are causally greater (B4)', async () => {
+    const userId = `u-b4-hlc-${crypto.randomUUID()}`;
+    const api = new ApiClient();
+    const baseMs = 1798372800000;
+    const aheadSnap = makeSnapshot(2);
+    aheadSnap.serverTimeMs = baseMs;
+    // Simulate a remote peer +4000ms ahead within server skew tolerance.
+    aheadSnap.lists[0].titleHlc = `${baseMs + 4000}:00005`;
+
+    vi.spyOn(api, 'getBoardSnapshot').mockResolvedValue(aheadSnap);
+    vi.spyOn(api, 'applyBoardOp').mockRejectedValue(new TypeError('offline'));
+
+    const engine = new SyncEngine({
+      userId,
+      api,
+      enableWebSocket: false,
+      nowFn: () => baseMs,
+    });
+    try {
+      await engine.start();
+      await engine.openBoard(BOARD_ID);
+
+      const queued = await engine.enqueueOp(BOARD_ID, 'LIST_UPDATED', {
+        listId: 'list-1',
+        title: 'Causal Update',
+      });
+      expect(queued.hlc).toBe(`${baseMs + 4000}:00006`);
+    } finally {
+      engine.stop();
+      await deleteUserDatabase(userId);
+    }
+  });
+
+  it('does NOT roll back newer lastSeq when a stale refreshBoardSnapshot completes (B5)', async () => {
+    const userId = `u-b5-snap-${crypto.randomUUID()}`;
+    const api = new ApiClient();
+    const snap6 = makeSnapshot(6);
+    snap6.lists[0].title = 'Committed At Seq 6';
+    const staleSnap5 = makeSnapshot(5);
+    staleSnap5.lists[0].title = 'Old At Seq 5';
+    staleSnap5.members = [
+      { userId: 'm-new', name: 'Fresh Member', email: 'fresh@example.com', role: 'editor' },
+    ];
+
+    vi.spyOn(api, 'getBoardSnapshot')
+      .mockResolvedValueOnce(snap6)
+      .mockResolvedValueOnce(staleSnap5);
+
+    const engine = new SyncEngine({ userId, api, enableWebSocket: false });
+    try {
+      await engine.start();
+      await engine.openBoard(BOARD_ID);
+      expect(engine.getBoardStateSnapshot(BOARD_ID).snapshot?.lastSeq).toBe(6);
+
+      await engine.refreshBoardSnapshot(BOARD_ID);
+
+      const st = engine.getBoardStateSnapshot(BOARD_ID);
+      expect(st.snapshot?.lastSeq).toBe(6);
+      expect(st.snapshot?.lists[0].title).toBe('Committed At Seq 6');
+      expect(st.snapshot?.members.map((m) => m.userId)).toEqual(['m-new']);
+    } finally {
+      engine.stop();
+      await deleteUserDatabase(userId);
+    }
+  });
 });

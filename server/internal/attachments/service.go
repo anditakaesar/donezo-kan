@@ -193,7 +193,7 @@ func (s *Service) Upload(
 		if !ok || !access.EffectiveRole.CanWrite() {
 			return ErrForbiddenWrite
 		}
-		if err := ensureBoardAndCardWritableTx(ctx, tx, boardID, cardID, false); err != nil {
+		if err := ensureBoardAndCardWritableTx(ctx, tx, boardID, cardID, cardLockNone); err != nil {
 			return err
 		}
 		var count int
@@ -265,7 +265,7 @@ func (s *Service) Upload(
 		if !ok || !access.EffectiveRole.CanWrite() {
 			return ErrForbiddenWrite
 		}
-		if err := ensureBoardAndCardWritableTx(ctx, tx, boardID, cardID, true); err != nil {
+		if err := ensureBoardAndCardWritableTx(ctx, tx, boardID, cardID, cardLockForNoKeyUpdate); err != nil {
 			return err
 		}
 
@@ -428,7 +428,7 @@ func (s *Service) Delete(ctx context.Context, boardID, cardID, attachmentID, cal
 			return ErrForbiddenWrite
 		}
 
-		if err := ensureBoardAndCardWritableTx(ctx, tx, boardID, cardID, true); err != nil {
+		if err := ensureBoardAndCardWritableTx(ctx, tx, boardID, cardID, cardLockForShare); err != nil {
 			return err
 		}
 
@@ -520,7 +520,15 @@ func ensureBoardAndCardReadableTx(ctx context.Context, tx pgx.Tx, boardID, cardI
 	return nil
 }
 
-func ensureBoardAndCardWritableTx(ctx context.Context, tx pgx.Tx, boardID, cardID uuid.UUID, forShare bool) error {
+type cardLockMode int
+
+const (
+	cardLockNone cardLockMode = iota
+	cardLockForShare
+	cardLockForNoKeyUpdate
+)
+
+func ensureBoardAndCardWritableTx(ctx context.Context, tx pgx.Tx, boardID, cardID uuid.UUID, lockMode cardLockMode) error {
 	var boardExists bool
 	if err := tx.QueryRow(ctx, `
 		SELECT EXISTS (SELECT 1 FROM boards WHERE id = $1 AND deleted_at IS NULL)
@@ -532,8 +540,11 @@ func ensureBoardAndCardWritableTx(ctx context.Context, tx pgx.Tx, boardID, cardI
 	}
 
 	query := `SELECT archived_at FROM cards WHERE id = $1 AND board_id = $2 AND deleted_at IS NULL`
-	if forShare {
+	switch lockMode {
+	case cardLockForShare:
 		query += ` FOR SHARE`
+	case cardLockForNoKeyUpdate:
+		query += ` FOR NO KEY UPDATE`
 	}
 	var archivedAt *time.Time
 	err := tx.QueryRow(ctx, query, cardID, boardID).Scan(&archivedAt)

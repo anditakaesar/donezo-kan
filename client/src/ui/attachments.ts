@@ -56,6 +56,149 @@ export function getFileBadgeLabel(filename: string, mimeType: string): string {
   return 'FILE';
 }
 
+export const ALLOWED_INLINE_IMAGE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.webp', '.gif'] as const;
+
+export const INLINE_IMAGE_ACCEPT_ATTR = ALLOWED_INLINE_IMAGE_EXTENSIONS.join(',');
+
+export const INLINE_IMAGE_MIME_TO_EXT: Readonly<Record<string, string>> = {
+  'image/png': '.png',
+  'image/jpeg': '.jpg',
+  'image/webp': '.webp',
+  'image/gif': '.gif',
+};
+
+const INLINE_ATTACHMENT_IMAGE_URL_RE =
+  /^\/api\/boards\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/cards\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/attachments\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/download\?inline=1$/i;
+
+const GENERIC_CLIPBOARD_NAMES = new Set([
+  '',
+  'image',
+  'image.png',
+  'image.jpg',
+  'image.jpeg',
+  'image.webp',
+  'image.gif',
+  'blob',
+  'clipboard.png',
+]);
+
+/**
+ * Strict allowlist for first-party card attachment inline image URLs rendered in Markdown.
+ * Matches only `/api/boards/<uuid>/cards/<uuid>/attachments/<uuid>/download?inline=1`.
+ */
+export function isInlineAttachmentImageUrl(url: string): boolean {
+  return INLINE_ATTACHMENT_IMAGE_URL_RE.test(url.trim());
+}
+
+/**
+ * Extracts previewable raster image files from a clipboard DataTransfer on paste.
+ * Yields to normal text pasting when non-empty plain text is also present on the clipboard
+ * (e.g. rich text / spreadsheet snippets copied from Word, Excel, or web pages).
+ */
+export function extractPastedImageFiles(
+  clipboardData: Pick<DataTransfer, 'items' | 'getData'> | null | undefined,
+): File[] {
+  if (!clipboardData) return [];
+  const plainText = typeof clipboardData.getData === 'function' ? clipboardData.getData('text/plain') : '';
+  if (plainText && plainText.trim().length > 0) {
+    return [];
+  }
+  const files: File[] = [];
+  const items = clipboardData.items;
+  if (!items) return files;
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    if (item.kind !== 'file') continue;
+    const mime = (item.type || '').toLowerCase();
+    if (!INLINE_IMAGE_MIME_TO_EXT[mime]) continue;
+    const file = item.getAsFile();
+    if (file) {
+      files.push(file);
+    }
+  }
+  return files;
+}
+
+/**
+ * Generates a unique timestamped filename for generic OS clipboard screenshots
+ * while preserving meaningful user filenames.
+ */
+export function normalizeInlineImageFile(file: File, now: Date = new Date()): File {
+  const mime = (file.type || '').toLowerCase();
+  const mimeExt = INLINE_IMAGE_MIME_TO_EXT[mime];
+  const rawName = (file.name || '').trim();
+  const rawLower = rawName.toLowerCase();
+  const currentExt = extractAttachmentExtension(rawName);
+  const hasValidImageExt =
+    currentExt !== '' &&
+    (ALLOWED_INLINE_IMAGE_EXTENSIONS as readonly string[]).includes(currentExt);
+
+  if (!GENERIC_CLIPBOARD_NAMES.has(rawLower) && hasValidImageExt) {
+    return file;
+  }
+
+  const ext = hasValidImageExt ? currentExt : mimeExt || '.png';
+  const yyyy = now.getFullYear();
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const dd = String(now.getDate()).padStart(2, '0');
+  const hh = String(now.getHours()).padStart(2, '0');
+  const mi = String(now.getMinutes()).padStart(2, '0');
+  const ss = String(now.getSeconds()).padStart(2, '0');
+  const suffix = Math.floor(Math.random() * 1000)
+    .toString()
+    .padStart(3, '0');
+  const nextName = `screenshot-${yyyy}${mm}${dd}-${hh}${mi}${ss}-${suffix}${ext}`;
+
+  if (typeof File === 'undefined') {
+    return file;
+  }
+  return new File([file], nextName, {
+    type: file.type || 'image/png',
+    lastModified: file.lastModified || now.getTime(),
+  });
+}
+
+/**
+ * Validates that a file is a supported inline raster image (PNG/JPG/WebP/GIF) within size limits.
+ */
+export function validateInlineImageFile(
+  file: Pick<File, 'name' | 'size' | 'type'>,
+  maxBytes: number = DEFAULT_MAX_ATTACHMENT_BYTES,
+): string | null {
+  if (file.size <= 0) {
+    return `"${file.name || 'Image'}" is empty and cannot be uploaded.`;
+  }
+  if (file.size > maxBytes) {
+    return `"${file.name || 'Image'}" (${formatFileSize(file.size)}) exceeds the ${formatFileSize(maxBytes)} limit.`;
+  }
+  const mime = (file.type || '').toLowerCase();
+  const ext = extractAttachmentExtension(file.name || '');
+  const validExt =
+    ext !== '' && (ALLOWED_INLINE_IMAGE_EXTENSIONS as readonly string[]).includes(ext);
+  const validMime = mime !== '' && Boolean(INLINE_IMAGE_MIME_TO_EXT[mime]);
+
+  if (!validExt && !validMime) {
+    return `"${file.name || 'File'}" is not a supported inline image. Allowed: PNG, JPG, WebP, or GIF.`;
+  }
+  if (mime && !validMime) {
+    return `"${file.name || 'File'}" is not a supported inline image. Allowed: PNG, JPG, WebP, or GIF.`;
+  }
+  return null;
+}
+
+/**
+ * Builds safe Markdown syntax referencing a first-party card attachment inline preview.
+ */
+export function buildInlineImageMarkdown(
+  filename: string,
+  boardId: string,
+  cardId: string,
+  attachmentId: string,
+): string {
+  const safeAlt = (filename || 'image').replace(/[[\]\r\n]/g, '').trim() || 'image';
+  return `![${safeAlt}](/api/boards/${encodeURIComponent(boardId)}/cards/${encodeURIComponent(cardId)}/attachments/${encodeURIComponent(attachmentId)}/download?inline=1)`;
+}
+
 export function validateFileForUpload(
   file: Pick<File, 'name' | 'size'>,
   maxBytes: number = DEFAULT_MAX_ATTACHMENT_BYTES,

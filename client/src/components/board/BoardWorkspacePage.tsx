@@ -27,6 +27,7 @@ import {
   LayoutGrid,
   LayoutList,
   MoreHorizontal,
+  Palette,
   Pencil,
   Plus,
   Search,
@@ -42,7 +43,7 @@ import { computeInsertPosition, positionAtBottom, sortByPosition } from '../../s
 import { useBoardSync } from '../../sync/useBoardSync';
 import type { BoardSummary, ProjectSummary, User } from '../../types/auth';
 import type { CardEntity, ListEntity } from '../../types/board';
-import { LIST_COLOR_PRESETS, getDueStatus } from '../../ui/presets';
+import { LIST_COLOR_PRESETS, getDueStatus, getProjectCanvasStyle } from '../../ui/presets';
 import {
   buildBoardUrl,
   navigate,
@@ -50,6 +51,7 @@ import {
   type BoardViewMode,
 } from '../../ui/router';
 import { Avatar, Modal } from '../ui/Primitives';
+import { ProjectBackgroundPicker } from '../projects/ProjectBackgroundPicker';
 import { ArchivedCardsDrawer } from './ArchivedCardsDrawer';
 import { BaseCustomFieldGroupsModal } from './BaseCustomFieldGroupsModal';
 import { BoardTimelineView } from './BoardTimelineView';
@@ -112,6 +114,9 @@ export function BoardWorkspacePage({
   const [boardMenuOpen, setBoardMenuOpen] = useState(false);
   const [renameBoardOpen, setRenameBoardOpen] = useState(false);
   const [renameBoardDraft, setRenameBoardDraft] = useState('');
+  const [bgModalOpen, setBgModalOpen] = useState(false);
+  const [bgDraft, setBgDraft] = useState<string | null>(null);
+  const [savingBg, setSavingBg] = useState(false);
   const [archiveDrawerOpen, setArchiveDrawerOpen] = useState(false);
   const [baseGroupsModalOpen, setBaseGroupsModalOpen] = useState(false);
   const boardMenuRef = useRef<HTMLDivElement>(null);
@@ -129,7 +134,7 @@ export function BoardWorkspacePage({
   // Inline Add List composer
   const [addingList, setAddingList] = useState(false);
   const [newListTitle, setNewListTitle] = useState('');
-  const [newListColor, setNewListColor] = useState<string>(LIST_COLOR_PRESETS[4].hex);
+  const [newListColor, setNewListColor] = useState<string>(LIST_COLOR_PRESETS[0].hex);
 
   // DnD state (insertion indicator during onDragOver, single op on onDragEnd,
   // plus synchronous optimistic overrides so drops never flash/snap back while IDB writes)
@@ -751,10 +756,41 @@ export function BoardWorkspacePage({
     navigate(buildBoardUrl(projectId, boardId, selectedCardId, nextView), { replace: true });
   }
 
+  async function handleSaveProjectBackground(e: FormEvent) {
+    e.preventDefault();
+    if (!project) return;
+    setSavingBg(true);
+    setBoardsError(null);
+    try {
+      const { project: updated } = await defaultApiClient.updateProject(project.id, {
+        backgroundColor: bgDraft,
+      });
+      const merged: ProjectSummary = {
+        ...project,
+        ...updated,
+        backgroundColor: updated.backgroundColor ?? null,
+      };
+      setProject(merged);
+      onProjectInfoLoaded(merged);
+      setBgModalOpen(false);
+    } catch (err) {
+      setBoardsError(err instanceof ApiError ? err.message : 'Failed to update project background.');
+    } finally {
+      setSavingBg(false);
+    }
+  }
+
   const activeMobileList: ListEntity | undefined = orderedLists.find((l) => l.id === mobileListId);
+  const projectCanvasStyle = useMemo(
+    () => getProjectCanvasStyle(project?.backgroundColor),
+    [project?.backgroundColor],
+  );
 
   return (
-    <div className="h-[calc(100dvh-52px)] bg-bg-board flex flex-col overflow-hidden">
+    <div
+      style={projectCanvasStyle}
+      className="h-[calc(100dvh-52px)] bg-bg-board flex flex-col overflow-hidden"
+    >
       {/* Row 2: Horizontal Board Tabs (42px) */}
       <div className="h-[42px] bg-bg-tabbar border-b border-white/12 px-3 sm:px-5 flex items-center gap-1 overflow-x-auto shrink-0">
         {boards.map((b) => {
@@ -1013,6 +1049,20 @@ export function BoardWorkspacePage({
                   >
                     <Users className="h-3.5 w-3.5 text-text-secondary" /> Members &amp; Access
                   </button>
+
+                  {canCreateBoard && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBoardMenuOpen(false);
+                        setBgDraft(project?.backgroundColor ?? null);
+                        setBgModalOpen(true);
+                      }}
+                      className="w-full h-8 flex items-center gap-2 px-3.5 text-xs font-medium hover:bg-surface-hover cursor-pointer"
+                    >
+                      <Palette className="h-3.5 w-3.5 text-text-secondary" /> Project Background
+                    </button>
+                  )}
 
                   {canWrite && (
                     <button
@@ -1274,7 +1324,7 @@ export function BoardWorkspacePage({
                   required
                   className="w-full h-9 border-2 border-brand-action px-3 text-xs text-text-primary focus:outline-none"
                 />
-                <div className="flex items-center gap-2">
+                <div className="grid grid-cols-6 gap-2 w-fit">
                   {LIST_COLOR_PRESETS.map((p) => (
                     <button
                       key={p.hex}
@@ -1399,7 +1449,7 @@ export function BoardWorkspacePage({
                       <p className="text-[10px] font-semibold uppercase tracking-wider text-text-muted mb-2">
                         List Color
                       </p>
-                      <div className="flex items-center gap-2">
+                      <div className="grid grid-cols-6 gap-2 w-fit">
                         {LIST_COLOR_PRESETS.map((p) => (
                           <button
                             key={p.hex}
@@ -1515,6 +1565,34 @@ export function BoardWorkspacePage({
               className="h-9 inline-flex items-center justify-center bg-brand-primary border border-brand-primary-hover px-4 text-xs font-medium text-white hover:bg-brand-primary-hover disabled:opacity-60 cursor-pointer shadow-block-xs"
             >
               {creatingBoard ? 'Creating...' : 'Create board'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Project Background Modal */}
+      <Modal
+        open={bgModalOpen}
+        onClose={() => setBgModalOpen(false)}
+        title="Project Background"
+        maxWidthClass="max-w-[420px]"
+      >
+        <form onSubmit={handleSaveProjectBackground} className="p-5 space-y-4">
+          <ProjectBackgroundPicker value={bgDraft} onChange={setBgDraft} />
+          <div className="flex justify-end gap-2 pt-2 border-t border-border-light">
+            <button
+              type="button"
+              onClick={() => setBgModalOpen(false)}
+              className="h-9 inline-flex items-center justify-center border border-border-light bg-surface-subtle px-4 text-xs font-medium text-text-secondary hover:bg-surface-hover hover:text-text-primary cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={savingBg}
+              className="h-9 inline-flex items-center justify-center bg-brand-primary border border-brand-primary-hover px-4 text-xs font-medium text-white hover:bg-brand-primary-hover disabled:opacity-60 cursor-pointer shadow-block-xs"
+            >
+              {savingBg ? 'Saving...' : 'Save background'}
             </button>
           </div>
         </form>

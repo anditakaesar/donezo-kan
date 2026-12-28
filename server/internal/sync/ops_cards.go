@@ -237,6 +237,9 @@ func handleCardUpdated(ctx context.Context, tx pgx.Tx, oc opContext, raw json.Ra
 	if !anyWon {
 		return opOutcome{won: false, reason: ReasonLWWStale, currentEntity: cur}, nil
 	}
+	if (startDateWon || dueDateWon) && cur.StartDate != nil && cur.DueDate != nil && cur.StartDate.After(*cur.DueDate) {
+		return opOutcome{}, fmt.Errorf("%w: startDate cannot be after dueDate", ErrInvalidPayload)
+	}
 
 	if err := tx.QueryRow(ctx, `
 		UPDATE cards

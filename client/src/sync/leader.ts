@@ -4,7 +4,7 @@ import type { WSConnectionState } from '../types/ws';
 export type LeaderMessage =
   | { type: 'TAB_HEARTBEAT'; tabId: string; boardIds: string[]; ts: number }
   | { type: 'TAB_CLOSED'; tabId: string }
-  | { type: 'OUTBOX_ENQUEUED'; tabId: string; boardId: string; opId: string }
+  | { type: 'OUTBOX_ENQUEUED'; tabId: string; boardId: string; opId: string; hlc?: string }
   | { type: 'SYNC_COMMITTED'; tabId: string; boardId: string; lastSeq: number }
   | { type: 'WS_STATUS'; tabId: string; status: WSConnectionState }
   | { type: 'BOARD_ACCESS_REVOKED'; tabId: string; boardId: string }
@@ -17,18 +17,20 @@ export type LeaderMessage =
     }
   | { type: 'NOTIFICATION'; tabId: string; notification: Notification }
   | { type: 'AUTH_EXPIRED'; tabId: string; userId: string; pendingOutboxCount: number }
+  | { type: 'AUTH_RESUMED'; tabId: string; userId: string }
   | { type: 'LOGOUT'; tabId: string; userId: string };
 
 export type LeaderMessageInput =
   | { type: 'TAB_HEARTBEAT'; boardIds: string[]; ts: number }
   | { type: 'TAB_CLOSED' }
-  | { type: 'OUTBOX_ENQUEUED'; boardId: string; opId: string }
+  | { type: 'OUTBOX_ENQUEUED'; boardId: string; opId: string; hlc?: string }
   | { type: 'SYNC_COMMITTED'; boardId: string; lastSeq: number }
   | { type: 'WS_STATUS'; status: WSConnectionState }
   | { type: 'BOARD_ACCESS_REVOKED'; boardId: string }
   | { type: 'BOARD_ROLE_CHANGED'; boardId: string; role: BoardRole; canComment: boolean }
   | { type: 'NOTIFICATION'; notification: Notification }
   | { type: 'AUTH_EXPIRED'; userId: string; pendingOutboxCount: number }
+  | { type: 'AUTH_RESUMED'; userId: string }
   | { type: 'LOGOUT'; userId: string };
 
 export interface LeaderCoordinatorOptions {

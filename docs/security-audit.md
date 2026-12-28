@@ -104,3 +104,107 @@ Core authentication, session management, CSRF, WebSocket origin checks, hierarch
 - **OIDC Cryptography & Login CSRF**: Single-use atomic `DELETE ... RETURNING` transaction state (`sso_auth_states`) bound with constant-time comparison to an `HttpOnly; SameSite=Lax; Path=/` cookie (`__Host-kanban_sso_tx`); PKCE `S256`; constant-time `nonce` check; strict JWS `alg` allowlist (`RS/PS/ES/EdDSA`) rejecting `alg=none` and `HS*`; open-redirect sanitization (`SanitizeRedirectPath`).
 - **Hierarchical RBAC & Live Revocation**: `ResolveBoardAccess` prevents `users.is_admin` from bypassing private project/board RBAC; composite `(id, board_id)` FKs prevent cross-board entity tampering; assignee and `@mention` queries enforce active board membership; notifications strictly scope queries and updates to `user_id`; role downgrades, removals, deactivations, and session revocations immediately push PostgreSQL `control_events` to evict live WebSockets.
 - **XSS & File Serving**: Zero `dangerouslySetInnerHTML`, `innerHTML`, `document.write`, or `eval` sinks in `client/src/`; `SafeMarkdown` disables raw HTML and allowlists only `http:`, `https:`, `mailto:`, and safe relative paths; attachments enforce extension + magic-byte allowlisting (blocking SVG/HTML/JS/executables), `X-Content-Type-Options: nosniff`, `Cache-Control: private, no-store`, and `Content-Disposition: attachment` for all non-raster files.
+
+---
+
+# Audit Round 2 — Security, Sync & Reliability Audit
+
+**Audit & Remediation Date**: 2026-12-28  
+**Scope**: Post-`v0.1.1` full-stack review covering HTTP/WebSocket deadlines, Markdown & client routing URL sanitization, concurrent quota & row-locking invariants, offline-first `SyncEngine` & multi-tab coordination, `CardDetailModal` inline image/editor behavior, and `.github/workflows/release-image.yml` supply-chain hardening.
+
+## Executive Summary (Round 2)
+
+| Category | High | Medium | Low / Hardening | Status |
+|---|---:|---:|---:|---|
+| Security & Vulnerability (`S1`–`S5`) | 1 | 2 | 2 | **All 5 Remediated & Verified** |
+| Bugs & Concurrency (`B1`–`B8`) | 2 | 5 | 1 | **All 8 Remediated & Verified** |
+
+---
+
+## Security & Vulnerability Findings (Round 2)
+
+### S1. [High] Missing HTTP Read Deadline Enables Slow-POST DoS & Keep-Alive Deadline Bleed into `/ws`
+- **Location**: `server/cmd/server/main.go`, `server/internal/api/security.go`, `server/internal/realtime/ws_handler.go`
+- **Details**: Because `http.Server` omits `ReadTimeout` (so long-lived WebSockets are not terminated) and `routeAwareWriteDeadlineMiddleware` only called `SetWriteDeadline`, Go cleared the connection read deadline to zero after headers finished arriving—allowing slow-POST clients to pin goroutines, TCP sockets, and upload temp files indefinitely. Furthermore, manual write deadlines were not cleared before returning HTTP/1.1 keep-alive connections to the pool, allowing a subsequent `GET /ws` upgrade on the same socket to inherit a stale 30s deadline.
+- **Remediation**: Upgraded `routeAwareDeadlineMiddleware` to set **both** `SetReadDeadline` and `SetWriteDeadline` (`30s` standard `/api/*`, `2m` attachment upload/download), clear both deadlines in `defer` after each request, and defensively clear both deadlines in `WSHandler.ServeHTTP` before `websocket.Accept` (verified in `server/internal/api/security_test.go`).
+- **Status**: **Remediated**
+
+### S2. [Medium] WHATWG Backslash & Control-Char URL Normalization Bypasses
+- **Location**: `client/src/ui/markdown.tsx` (`sanitizeMarkdownUrl`), `client/src/ui/router.ts` (`sanitizeNextPath`)
+- **Details**: `sanitizeMarkdownUrl` allowed relative paths starting with `/` unless `//`, missing `/\evil.com` (which WHATWG URL parsing resolves to `https://evil.com/` without `target="_blank" rel="noopener noreferrer nofollow"`). `sanitizeNextPath` rejected `/\` but permitted control characters such as `/\t/evil.com` (normalized to `//evil.com`).
+- **Remediation**: Rejected `\` in `sanitizeMarkdownUrl` relative paths and rejected both `\` and ASCII control characters (`[\u0000-\u001F\u007F]`) in `sanitizeNextPath`, matching server-side `auth.SanitizeRedirectPath` (verified in `client/src/ui/markdown.test.tsx` and `client/src/ui/router.test.ts`).
+- **Status**: **Remediated**
+
+### S3. [Medium] Concurrent `FOR SHARE` Race Bypasses `ATTACHMENT_MAX_PER_CARD` & `MaxCustomFieldsPerGroup`
+- **Location**: `server/internal/attachments/service.go`, `server/internal/sync/ops_custom_fields.go`
+- **Details**: Both `attachments.Service.Upload` and `handleCustomFieldCreated` locked the parent row with `FOR SHARE` before running `SELECT COUNT(*)`, allowing concurrent requests to observe the same pre-insert count and exceed configured quotas.
+- **Remediation**: Upgraded the parent row lock to `FOR NO KEY UPDATE` during attachment upload commit and custom field creation so concurrent inserts on the same parent serialize on the count check (verified in `server/internal/attachments/service_integration_test.go` and `server/internal/sync/custom_fields_integration_test.go`).
+- **Status**: **Remediated**
+
+### S4. [Low/Medium] Deactivated Users Assignable to Checklist Tasks
+- **Location**: `server/internal/auth/rbac.go`, `server/internal/sync/ops_tasks.go`
+- **Details**: `auth.ResolveBoardAccess` and `auth.ResolveProjectRole` did not check `users.is_deactivated = false`, allowing `TASK_CREATED` / `TASK_UPDATED` ops to assign checklist tasks to deactivated accounts that still had membership rows.
+- **Remediation**: Enforced `JOIN users u ON u.id = $2 AND u.is_deactivated = false` directly inside `auth.ResolveBoardAccess` and `auth.ResolveProjectRole` (verified in `server/internal/sync/sync_integration_test.go`).
+- **Status**: **Remediated**
+
+### S5. [Low/Medium] CI Release Workflow Hardening & Silently Skipped Integration Tests
+- **Location**: `.github/workflows/release-image.yml`
+- **Details**: The workflow omitted a top-level least-privilege `permissions:` block, used mutable major action tags (`@v3`–`@v6`), and ran `go test -race ./...` without PostgreSQL 18 / `TEST_DATABASE_URL`, causing all 13 `*_integration_test.go` suites to `t.Skip` before container image publication.
+- **Remediation**: Added top-level `permissions: { contents: read }`, pinned all 7 third-party actions to verified 40-char commit SHAs with version comments, and added a `postgres:18-alpine` service container + `TEST_DATABASE_URL` to the `verify` job.
+- **Status**: **Remediated**
+
+---
+
+## Bugs, Concurrency & Reliability Findings (Round 2)
+
+### B1. [High] Silent Permanent Event Loss & Revoked-Board Resurrection During Outbox Catch-Up
+- **Location**: `client/src/sync/SyncEngine.ts`
+- **Details**: When `catchUpEvents` failed transiently or hit `403`/`404` during an outbox flush gap (`firstSeq > currentSnap.lastSeq + 1`), `runFlushLoop` ignored the failure, advancing `lastSeq` directly over missed remote events or falling back to stale `currentSnap` and writing a revoked board back into IndexedDB. The `alreadyProcessed` branch also deleted outbox ops even on transient catch-up failure.
+- **Remediation**: Added structured `CatchUpResult` (`ok` / `resynced` / `transient_error` / `unauthorized` / `revoked`) and guarded both `alreadyProcessed` and `won === true` commits inside `withBoardLock` so missing snapshots (revoked) abort without writing and unresolved gaps retain the idempotent op for retry (verified in `client/src/sync/sync.test.ts`).
+- **Status**: **Remediated**
+
+### B2. [High] Multi-Tab Re-Authentication Deadlock
+- **Location**: `client/src/sync/SyncEngine.ts`, `client/src/sync/leader.ts`
+- **Details**: `handleUnauthorized` broadcast `AUTH_EXPIRED` to pause all tabs, but `handleReauthSuccess` never broadcast `AUTH_RESUMED`, leaving the leader tab permanently paused when re-authenticating in a follower tab (or follower tabs stuck on `ReauthModal` when re-authenticating in the leader tab).
+- **Remediation**: Added `AUTH_RESUMED` to `LeaderMessage`, broadcast it on same-user `handleReauthSuccess`, and restored `authenticated` state (plus leader WS restart and outbox flush) in `handlePeerMessage` (verified in `client/src/sync/sync.test.ts`).
+- **Status**: **Remediated**
+
+### B3. [Medium] Inverted Row-Lock Order Deadlocks in Custom Field Sync Operations
+- **Location**: `server/internal/sync/ops_custom_fields.go`
+- **Details**: `handleCustomFieldGroupUpdated`, `handleCustomFieldGroupMoved`, `handleCustomFieldGroupDeleted`, `handleCustomFieldUpdated`, and `handleCustomFieldDeleted` locked child rows (`FOR UPDATE`) before share-locking parent `cards`/`custom_field_groups`, inverting the canonical parent-to-child order (`cards -> custom_field_groups -> custom_fields`).
+- **Remediation**: Added unlocked parent peek helpers and sequential parent-to-child locking (`cards` `FOR SHARE` -> `custom_field_groups` `FOR SHARE`/`FOR NO KEY UPDATE` -> child `FOR UPDATE`) across all custom field handlers (verified in `server/internal/sync/custom_fields_integration_test.go`).
+- **Status**: **Remediated**
+
+### B4. [Medium] HLC Causality Not Observed on Incoming Sync Events or Across Tabs
+- **Location**: `client/src/sync/SyncEngine.ts`, `client/src/sync/leader.ts`
+- **Details**: `HLCClock.observe()` was only called once at startup, never on incoming snapshots, server events, lost-op reconciliations, or cross-tab `OUTBOX_ENQUEUED` writes.
+- **Remediation**: Added `observeRemoteHLCs` scanning incoming HLC wire fields on snapshots, caught-up/live events, and lost-op entities; synced `lastHlc` from IDB before ticking in `enqueueOp`; and included `hlc` in `OUTBOX_ENQUEUED` broadcasts (verified in `client/src/sync/sync.test.ts`).
+- **Status**: **Remediated**
+
+### B5. [Medium] Snapshot Rollback Race in `refreshBoardSnapshot`
+- **Location**: `client/src/sync/SyncEngine.ts`, `client/src/sync/idb.ts`
+- **Details**: `replaceSnapshotKeepOutbox` overwrote `board_snapshots` unconditionally (and bypassed `normalizeSnapshot`), allowing an in-flight `refreshBoardSnapshot` returning `lastSeq = N` to overwrite a concurrent `commitSyncedOp` at `N+1`.
+- **Remediation**: Normalized snapshots in `replaceSnapshotKeepOutbox` and added `mergeRefreshedSnapshotKeepOutbox` used by `refreshBoardSnapshot` to preserve newer entity state & `lastSeq` while still refreshing board metadata (verified in `client/src/sync/sync.test.ts`).
+- **Status**: **Remediated**
+
+### B6. [Medium] Incomplete `startDate <= dueDate` Validation After Per-Field LWW Merge
+- **Location**: `server/internal/sync/ops_cards.go`
+- **Details**: `handleCardUpdated` only rejected `startDate > dueDate` when both fields were present in the same payload, permitting single-field updates or partial LWW merges to persist inverted dates.
+- **Remediation**: Added post-LWW merged date validation rejecting `(startDateWon || dueDateWon) && cur.StartDate.After(*cur.DueDate)` with `ErrInvalidPayload` (verified in `server/internal/sync/sync_integration_test.go`).
+- **Status**: **Remediated**
+
+### B7. [Medium] `CardDetailModal` Edit Clobbering, Cross-Card Upload Leak, `$`-Pattern Corruption & Tab-Navigation Drop Bug
+- **Location**: `client/src/components/board/CardDetailModal.tsx`
+- **Details**:
+  1. A single `useEffect` reset `descDraft` and closed active editors whenever *any* unrelated card field updated over WebSocket.
+  2. Switching to a linked card left `commentDraft`/upload counters uncleared and allowed in-flight uploads for Card A to inject attachment Markdown into Card B.
+  3. `prev.replace(entry.placeholder, markdown)` expanded JS `$` replacement patterns (`$&`, `$$`, `` $` ``, `$'`) when image filenames contained `$`.
+  4. Dropping non-image files (or images with empty OS MIME) onto Description/Comments returned before `e.preventDefault()`, navigating the browser tab away to the local file.
+- **Remediation**: Split card-change reset from guarded per-field live sync effects; guarded async inline uploads with `mountedRef` + `activeCardIdRef`; switched to functional replacement `() => markdown`; and called `e.preventDefault()`/`e.stopPropagation()` on all file drops before validating via `validateInlineImageFile`.
+- **Status**: **Remediated**
+
+### B8. [Low] Non-Transactional `UpdateProject` Lost-Update Race
+- **Location**: `server/internal/projects/service.go`
+- **Details**: `UpdateProject` performed role resolution, `SELECT`, and `UPDATE` in separate queries outside a transaction, allowing concurrent partial patches (`name` vs `backgroundColor`) to overwrite each other.
+- **Remediation**: Wrapped `UpdateProject` in `db.WithTx` with `SELECT ... FROM projects WHERE id = $1 AND deleted_at IS NULL FOR UPDATE` (verified in `server/internal/projects/projects_integration_test.go`).
+- **Status**: **Remediated**

@@ -11,6 +11,9 @@ on:
         required: false
         type: string
 
+permissions:
+  contents: read
+
 concurrency:
   group: release-image-${{ github.ref }}
   cancel-in-progress: false
@@ -19,12 +22,26 @@ jobs:
   verify:
     name: Verify Version, Go & Client
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: kanban
+          POSTGRES_PASSWORD: kanban
+          POSTGRES_DB: kanban_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U kanban -d kanban_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
     outputs:
       version: ${{ steps.ver.outputs.version }}
       is_stable: ${{ steps.ver.outputs.is_stable }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Resolve and validate release version
         id: ver
@@ -64,19 +81,21 @@ jobs:
           echo "Resolved release version: $APP_VERSION (stable=$IS_STABLE)"
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
         with:
           go-version-file: server/go.mod
           cache-dependency-path: server/go.sum
 
-      - name: Vet and test Go server
+      - name: Vet and test Go server (unit + PostgreSQL 18 integration)
         working-directory: server
+        env:
+          TEST_DATABASE_URL: postgres://kanban:kanban@127.0.0.1:5432/kanban_test?sslmode=disable
         run: |
           go vet ./...
           go test -count=1 -race ./...
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"
           cache: npm
@@ -100,13 +119,13 @@ jobs:
       packages: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
 
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@74a5d142397b4f367a81961eba4e8cd7edddf772 # v3.4.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -120,7 +139,7 @@ jobs:
 
       - name: Extract Docker metadata
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@c1e51972afc2121e065aed6d45c65596fe445f3f # v5.8.0
         with:
           images: ${{ steps.repo.outputs.image }}
           tags: |
@@ -128,7 +147,7 @@ jobs:
             type=raw,value=latest,enable=${{ needs.verify.outputs.is_stable == 'true' }}
 
       - name: Build and push container image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
         with:
           context: .
           file: deploy/Dockerfile

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 
@@ -10,6 +11,25 @@ import (
 	"donezo-kanban/server/internal/model"
 	"donezo-kanban/server/internal/projects"
 )
+
+type optionalNullableString struct {
+	Set   bool
+	Value *string
+}
+
+func (o *optionalNullableString) UnmarshalJSON(data []byte) error {
+	o.Set = true
+	if string(data) == "null" {
+		o.Value = nil
+		return nil
+	}
+	var s string
+	if err := json.Unmarshal(data, &s); err != nil {
+		return err
+	}
+	o.Value = &s
+	return nil
+}
 
 type projectHandlers struct {
 	svc                 *projects.Service
@@ -29,14 +49,15 @@ func (h *projectHandlers) handleListProjects(w http.ResponseWriter, r *http.Requ
 func (h *projectHandlers) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	principal, _ := auth.PrincipalFromContext(r.Context())
 	var req struct {
-		Name        string  `json:"name"`
-		Description *string `json:"description"`
+		Name            string  `json:"name"`
+		Description     *string `json:"description"`
+		BackgroundColor *string `json:"backgroundColor"`
 	}
 	if !DecodeJSON(w, r, &req) {
 		return
 	}
 
-	proj, err := h.svc.CreateProject(r.Context(), principal.User.ID, req.Name, req.Description)
+	proj, err := h.svc.CreateProject(r.Context(), principal.User.ID, req.Name, req.Description, req.BackgroundColor)
 	if err != nil {
 		h.writeProjectError(w, err)
 		return
@@ -52,14 +73,21 @@ func (h *projectHandlers) handleUpdateProject(w http.ResponseWriter, r *http.Req
 	}
 
 	var req struct {
-		Name        *string `json:"name"`
-		Description *string `json:"description"`
+		Name            *string                `json:"name"`
+		Description     optionalNullableString `json:"description"`
+		BackgroundColor optionalNullableString `json:"backgroundColor"`
 	}
 	if !DecodeJSON(w, r, &req) {
 		return
 	}
 
-	proj, err := h.svc.UpdateProject(r.Context(), principal.User.ID, projectID, req.Name, req.Description, req.Description != nil)
+	proj, err := h.svc.UpdateProject(r.Context(), principal.User.ID, projectID, projects.ProjectPatch{
+		Name:               req.Name,
+		Description:        req.Description.Value,
+		HasDescription:     req.Description.Set,
+		BackgroundColor:    req.BackgroundColor.Value,
+		HasBackgroundColor: req.BackgroundColor.Set,
+	})
 	if err != nil {
 		h.writeProjectError(w, err)
 		return

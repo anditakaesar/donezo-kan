@@ -52,6 +52,33 @@ export interface SyncEngineOptions {
 
 const MAX_NOTICES = 20;
 const MAX_LIVE_NOTIFICATIONS = 50;
+const HLC_WIRE_RE = /^\d+:\d+$/;
+
+interface CatchUpResult {
+  status: 'ok' | 'resynced' | 'transient_error' | 'unauthorized' | 'revoked';
+  snapshot: BoardSnapshot | null;
+}
+
+function collectHLCValues(value: unknown, out: string[], depth = 0): void {
+  if (!value || typeof value !== 'object' || depth > 4) {
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      collectHLCValues(item, out, depth + 1);
+    }
+    return;
+  }
+  for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof val === 'string') {
+      if ((key.endsWith('Hlc') || key.endsWith('HLC') || key === 'hlc') && HLC_WIRE_RE.test(val)) {
+        out.push(val);
+      }
+    } else if (val && typeof val === 'object') {
+      collectHLCValues(val, out, depth + 1);
+    }
+  }
+}
 
 function extractTargetEntityId(op: OutboxOp): string | undefined {
   const p = op.payload as Record<string, unknown>;
@@ -116,7 +143,7 @@ export class SyncEngine {
   private readonly boardLocks = new Map<string, Promise<void>>();
   private readonly flushInFlight = new Map<string, Promise<void>>();
   private readonly flushQueuedAgain = new Set<string>();
-  private readonly catchUpInFlight = new Map<string, Promise<BoardSnapshot | null>>();
+  private readonly catchUpInFlight = new Map<string, Promise<CatchUpResult>>();
   private readonly retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
   private readonly statusListeners = new Set<() => void>();
@@ -325,6 +352,10 @@ export class SyncEngine {
     }
 
     const clientId = await this.getClientId();
+    const savedHlc = await this.idb.getMeta<string>('lastHlc');
+    if (savedHlc && HLC_WIRE_RE.test(savedHlc)) {
+      this.clock.observe(savedHlc);
+    }
     const hlcStr = this.clock.tickString();
     await this.idb.setMeta('lastHlc', hlcStr);
 
@@ -347,6 +378,7 @@ export class SyncEngine {
       type: 'OUTBOX_ENQUEUED',
       boardId,
       opId: queued.opId,
+      hlc: hlcStr,
     });
 
     if (this.isLeader && this.authState === 'authenticated') {
@@ -407,13 +439,24 @@ export class SyncEngine {
           hlc: op.hlc,
           payload: op.payload,
         });
+        if (this.stopped) {
+          break;
+        }
 
         this.clock.syncServerTime(resp.serverTimeMs);
         await this.idb.setMeta('serverOffsetMs', this.clock.getServerOffsetMs());
 
         if (resp.alreadyProcessed) {
           // Idempotent replay: ensure local snapshot has caught up before deleting outbox op.
-          await this.catchUpEvents(boardId);
+          const cu = await this.catchUpEventsDetailed(boardId);
+          if (this.stopped || cu.status === 'unauthorized' || cu.status === 'revoked') {
+            break;
+          }
+          if (cu.status === 'transient_error') {
+            await this.idb.incrementOutboxAttempt(op.opId);
+            this.scheduleFlushRetry(boardId, op.attempts + 1);
+            break;
+          }
           await this.idb.removeOutboxOp(op.opId);
           const snap = await this.idb.getBoardSnapshot(boardId);
           await this.reloadBoardFromIDB(boardId, false);
@@ -428,24 +471,46 @@ export class SyncEngine {
 
         if (resp.won === true) {
           const events = resp.events ?? [];
+          if (events.length > 0) {
+            await this.observeRemoteHLCs(events);
+          }
           let currentSnap: BoardSnapshot | null = (await this.idb.getBoardSnapshot(boardId)) ?? null;
           if (!currentSnap) {
             currentSnap = await this.fetchInitialSnapshot(boardId);
+            if (!currentSnap) {
+              if (this.authState !== 'authenticated' || this.boardStates.get(boardId)?.revoked) {
+                break;
+              }
+              await this.idb.incrementOutboxAttempt(op.opId);
+              this.scheduleFlushRetry(boardId, op.attempts + 1);
+              break;
+            }
           }
 
           if (currentSnap && events.length > 0) {
             const firstSeq = events[0].seq;
             // FLICKER-FREE COMMIT INVARIANT:
-            // Never delete opId from outbox before serverState has caught up past event.seq!
+            // Never delete opId from outbox or skip past a sequence gap before serverState catches up!
             if (firstSeq > currentSnap.lastSeq + 1) {
-              await this.catchUpEvents(boardId);
+              const cu = await this.catchUpEventsDetailed(boardId);
+              if (this.stopped || cu.status === 'unauthorized' || cu.status === 'revoked') {
+                break;
+              }
+              if (cu.status === 'transient_error') {
+                await this.idb.incrementOutboxAttempt(op.opId);
+                this.scheduleFlushRetry(boardId, op.attempts + 1);
+                break;
+              }
             }
 
-            const committedSeq = await this.withBoardLock(boardId, async () => {
-              const latest = (await this.idb.getBoardSnapshot(boardId)) ?? currentSnap;
+            const commitResult = await this.withBoardLock(boardId, async () => {
+              // Never fall back to stale in-memory currentSnap — if missing, the board was revoked.
+              const latest = await this.idb.getBoardSnapshot(boardId);
               if (!latest) {
-                await this.idb.removeOutboxOp(op.opId);
-                return 0;
+                return { status: 'revoked' as const, lastSeq: 0 };
+              }
+              if (latest.lastSeq < firstSeq - 1) {
+                return { status: 'gap' as const, lastSeq: latest.lastSeq };
               }
               let nextSnap = latest;
               for (const ev of events) {
@@ -453,15 +518,24 @@ export class SyncEngine {
               }
               nextSnap = { ...nextSnap, serverTimeMs: resp.serverTimeMs };
               await this.idb.commitSyncedOp(boardId, nextSnap, op.opId);
-              return nextSnap.lastSeq;
+              return { status: 'committed' as const, lastSeq: nextSnap.lastSeq };
             });
+
+            if (commitResult.status === 'revoked') {
+              break;
+            }
+            if (commitResult.status === 'gap') {
+              await this.idb.incrementOutboxAttempt(op.opId);
+              this.scheduleFlushRetry(boardId, op.attempts + 1);
+              break;
+            }
 
             await this.reloadBoardFromIDB(boardId, false);
             await this.refreshPendingCount();
             this.leader.broadcast({
               type: 'SYNC_COMMITTED',
               boardId,
-              lastSeq: committedSeq,
+              lastSeq: commitResult.lastSeq,
             });
           } else {
             await this.idb.removeOutboxOp(op.opId);
@@ -472,6 +546,9 @@ export class SyncEngine {
         }
 
         if (resp.won === false) {
+          if (resp.currentEntity) {
+            await this.observeRemoteHLCs(resp.currentEntity);
+          }
           const latestSeq = await this.withBoardLock(boardId, async () => {
             const currentSnap = await this.idb.getBoardSnapshot(boardId);
             if (currentSnap) {
@@ -521,6 +598,9 @@ export class SyncEngine {
           continue;
         }
       } catch (err) {
+        if (this.stopped) {
+          break;
+        }
         if (err instanceof ApiError && err.status === 401) {
           await this.handleUnauthorized();
           break;
@@ -591,8 +671,16 @@ export class SyncEngine {
   // --- Catch-Up & 410 Gone Recovery ---
 
   async catchUpEvents(boardId: string): Promise<BoardSnapshot | null> {
+    const res = await this.catchUpEventsDetailed(boardId);
+    return res.snapshot;
+  }
+
+  private async catchUpEventsDetailed(boardId: string): Promise<CatchUpResult> {
     if (this.stopped || this.authState !== 'authenticated') {
-      return null;
+      return {
+        status: this.authState === 'reauth_required' ? 'unauthorized' : 'transient_error',
+        snapshot: null,
+      };
     }
 
     const existing = this.catchUpInFlight.get(boardId);
@@ -600,17 +688,27 @@ export class SyncEngine {
       return existing;
     }
 
-    const promise = this.runCatchUp(boardId).finally(() => {
+    const promise = this.runCatchUpDetailed(boardId).finally(() => {
       this.catchUpInFlight.delete(boardId);
     });
     this.catchUpInFlight.set(boardId, promise);
     return promise;
   }
 
-  private async runCatchUp(boardId: string): Promise<BoardSnapshot | null> {
+  private async runCatchUpDetailed(boardId: string): Promise<CatchUpResult> {
     const initialSnap = await this.idb.getBoardSnapshot(boardId);
     if (!initialSnap) {
-      return this.fetchInitialSnapshot(boardId);
+      const fetched = await this.fetchInitialSnapshot(boardId);
+      if (fetched) {
+        return { status: 'resynced', snapshot: fetched };
+      }
+      if (this.authState !== 'authenticated') {
+        return { status: 'unauthorized', snapshot: null };
+      }
+      if (this.boardStates.get(boardId)?.revoked) {
+        return { status: 'revoked', snapshot: null };
+      }
+      return { status: 'transient_error', snapshot: null };
     }
     let snap: BoardSnapshot = initialSnap;
 
@@ -620,6 +718,9 @@ export class SyncEngine {
         const page = await this.api.getBoardEvents(boardId, snap.lastSeq, 500);
         this.clock.syncServerTime(page.serverTimeMs);
         await this.idb.setMeta('serverOffsetMs', this.clock.getServerOffsetMs());
+        if (page.events.length > 0) {
+          await this.observeRemoteHLCs(page.events);
+        }
 
         snap = await this.withBoardLock(boardId, async () => {
           const latest = (await this.idb.getBoardSnapshot(boardId)) ?? snap;
@@ -640,7 +741,7 @@ export class SyncEngine {
         boardId,
         lastSeq: snap.lastSeq,
       });
-      return snap;
+      return { status: 'ok', snapshot: snap };
     } catch (err) {
       if (err instanceof HistoryExpiredApiError) {
         // 410 Gone recovery: fetch full snapshot, replace board_snapshots while keeping pending outbox,
@@ -648,6 +749,7 @@ export class SyncEngine {
         const fresh = await this.api.getBoardSnapshot(boardId);
         this.clock.syncServerTime(fresh.serverTimeMs);
         await this.idb.setMeta('serverOffsetMs', this.clock.getServerOffsetMs());
+        await this.observeRemoteHLCs(fresh);
         await this.withBoardLock(boardId, async () => {
           await this.idb.replaceSnapshotKeepOutbox(boardId, fresh);
         });
@@ -666,51 +768,59 @@ export class SyncEngine {
         if (this.isLeader) {
           void this.flushOutbox(boardId);
         }
-        return fresh;
+        return { status: 'resynced', snapshot: fresh };
       }
 
       if (err instanceof ApiError && err.status === 401) {
         await this.handleUnauthorized();
-        return null;
+        return { status: 'unauthorized', snapshot: null };
       }
 
       if (err instanceof ApiError && (err.status === 403 || err.status === 404)) {
         await this.handleBoardAccessRevoked(boardId);
-        return null;
+        return { status: 'revoked', snapshot: null };
       }
 
-      // Network/transient failure: keep cached snapshot usable offline.
-      return snap;
+      // Network/transient failure: keep cached snapshot usable offline, but signal failure to callers.
+      return { status: 'transient_error', snapshot: snap };
     }
   }
 
   /**
    * Refreshes the cached board snapshot from GET /snapshot while keeping pending outbox ops
-   * (e.g., after membership or board metadata changes in REST modals).
+   * (e.g., after membership or board metadata changes in REST modals) without regressing lastSeq.
    */
   async refreshBoardSnapshot(boardId: string): Promise<BoardSnapshot | null> {
     if (this.stopped || this.authState !== 'authenticated') {
       return null;
     }
-    return this.fetchInitialSnapshot(boardId);
+    return this.fetchInitialSnapshot(boardId, true);
   }
 
-  private async fetchInitialSnapshot(boardId: string): Promise<BoardSnapshot | null> {
+  private async fetchInitialSnapshot(
+    boardId: string,
+    monotonicMerge = false,
+  ): Promise<BoardSnapshot | null> {
     try {
       const fresh = await this.api.getBoardSnapshot(boardId);
       this.clock.syncServerTime(fresh.serverTimeMs);
       await this.idb.setMeta('serverOffsetMs', this.clock.getServerOffsetMs());
-      await this.withBoardLock(boardId, async () => {
+      await this.observeRemoteHLCs(fresh);
+      const stored = await this.withBoardLock(boardId, async () => {
+        if (monotonicMerge) {
+          return this.idb.mergeRefreshedSnapshotKeepOutbox(boardId, fresh);
+        }
         await this.idb.replaceSnapshotKeepOutbox(boardId, fresh);
+        return fresh;
       });
       await this.reloadBoardFromIDB(boardId, false, true);
       this.leader.broadcast({
         type: 'SYNC_COMMITTED',
         boardId,
-        lastSeq: fresh.lastSeq,
+        lastSeq: stored.lastSeq,
       });
       await this.syncWSSubscriptions();
-      return fresh;
+      return stored;
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         await this.handleUnauthorized();
@@ -765,6 +875,7 @@ export class SyncEngine {
   async handleReauthSuccess(authenticatedUserId: string): Promise<'resumed' | 'wiped_different_user'> {
     if (authenticatedUserId === this.userId) {
       this.authState = 'authenticated';
+      this.leader.broadcast({ type: 'AUTH_RESUMED', userId: this.userId });
       this.emitStatus();
       if (this.isLeader) {
         this.wsClient?.start();
@@ -874,6 +985,7 @@ export class SyncEngine {
   }
 
   private async handleLiveBoardEvent(boardId: string, event: BoardEvent): Promise<void> {
+    await this.observeRemoteHLCs(event);
     const action = await this.withBoardLock<'none' | 'fetch_initial' | 'catch_up' | number>(
       boardId,
       async () => {
@@ -965,6 +1077,9 @@ export class SyncEngine {
     }
     switch (msg.type) {
       case 'OUTBOX_ENQUEUED': {
+        if (msg.hlc && HLC_WIRE_RE.test(msg.hlc)) {
+          this.clock.observe(msg.hlc);
+        }
         await this.reloadBoardFromIDB(msg.boardId, false);
         await this.refreshPendingCount();
         if (this.isLeader && this.authState === 'authenticated') {
@@ -1022,6 +1137,19 @@ export class SyncEngine {
         break;
       }
 
+      case 'AUTH_RESUMED': {
+        if (msg.userId === this.userId) {
+          this.authState = 'authenticated';
+          this.emitStatus();
+          if (this.isLeader) {
+            this.wsClient?.start();
+            await this.syncWSSubscriptions();
+            await this.flushAllOutboxes();
+          }
+        }
+        break;
+      }
+
       case 'LOGOUT': {
         if (msg.userId === this.userId) {
           this.stop();
@@ -1039,6 +1167,26 @@ export class SyncEngine {
   };
 
   // --- Internal Helpers ---
+
+  private async observeRemoteHLCs(source: unknown): Promise<void> {
+    const values: string[] = [];
+    collectHLCValues(source, values);
+    if (values.length === 0) {
+      return;
+    }
+    const before = this.clock.getLastString();
+    for (const hlcStr of values) {
+      try {
+        this.clock.observe(hlcStr);
+      } catch {
+        // Ignore malformed HLC wire strings from unexpected fields.
+      }
+    }
+    const after = this.clock.getLastString();
+    if (after !== before) {
+      await this.idb.setMeta('lastHlc', after);
+    }
+  }
 
   private getClientId(): Promise<string> {
     if (!this.clientIdPromise) {

@@ -29,11 +29,39 @@ export const LIST_COLOR_PRESETS: ListColorPreset[] = [
     border: '#ECA7BC',
   },
   {
+    name: 'Soft Coral',
+    hex: '#FAD2C3',
+    surface: 'var(--color-list-soft-coral)',
+    dot: '#EA580C',
+    border: '#F0B59E',
+  },
+  {
+    name: 'Soft Amber',
+    hex: '#F6E3B4',
+    surface: 'var(--color-list-soft-amber)',
+    dot: '#D97706',
+    border: '#E8CB82',
+  },
+  {
     name: 'Soft Sage',
     hex: '#DBE7B5',
     surface: 'var(--color-list-soft-sage)',
     dot: '#65A30D',
     border: '#C5D88F',
+  },
+  {
+    name: 'Soft Mint',
+    hex: '#C6EBD9',
+    surface: 'var(--color-list-soft-mint)',
+    dot: '#059669',
+    border: '#9FD9BE',
+  },
+  {
+    name: 'Soft Teal',
+    hex: '#C2E7E5',
+    surface: 'var(--color-list-soft-teal)',
+    dot: '#0D9488',
+    border: '#98D4D0',
   },
   {
     name: 'Soft Sky',
@@ -43,11 +71,25 @@ export const LIST_COLOR_PRESETS: ListColorPreset[] = [
     border: '#A7CFEB',
   },
   {
-    name: 'Soft Amber',
-    hex: '#F6E3B4',
-    surface: 'var(--color-list-soft-amber)',
-    dot: '#D97706',
-    border: '#E8CB82',
+    name: 'Soft Periwinkle',
+    hex: '#D2D9F8',
+    surface: 'var(--color-list-soft-periwinkle)',
+    dot: '#4F46E5',
+    border: '#B1BDF0',
+  },
+  {
+    name: 'Soft Lavender',
+    hex: '#E2D4F4',
+    surface: 'var(--color-list-soft-lavender)',
+    dot: '#7C3AED',
+    border: '#C8B3EA',
+  },
+  {
+    name: 'Soft Slate',
+    hex: '#CBD5E1',
+    surface: 'var(--color-list-soft-slate)',
+    dot: '#334155',
+    border: '#94A3B8',
   },
 ];
 
@@ -67,6 +109,65 @@ export const LABEL_COLOR_PRESETS: LabelColorPreset[] = [
   { name: 'Violet', hex: '#8B5CF6' },
   { name: 'Crimson', hex: '#E11D48' },
 ];
+
+export interface ProjectBackgroundPreset {
+  name: string;
+  hex: string;
+}
+
+export const PROJECT_BACKGROUND_PRESETS: ProjectBackgroundPreset[] = [
+  { name: 'Slate Mist', hex: '#E2E8F0' },
+  { name: 'Ice Blue', hex: '#DBEAFE' },
+  { name: 'Sage Wash', hex: '#DCFCE7' },
+  { name: 'Warm Sand', hex: '#EDE9DF' },
+  { name: 'Deep Navy', hex: '#1E293B' },
+  { name: 'Royal Indigo', hex: '#1E1B4B' },
+  { name: 'Ocean Slate', hex: '#0F3D5E' },
+  { name: 'Forest Pine', hex: '#163A36' },
+  { name: 'Burgundy Dusk', hex: '#4C1D2D' },
+  { name: 'Charcoal Ink', hex: '#18181B' },
+];
+
+const HEX_COLOR_RE = /^#[0-9A-Fa-f]{6}$/;
+
+export function isValidHexColor(value?: string | null): value is string {
+  return Boolean(value && HEX_COLOR_RE.test(value.trim()));
+}
+
+/**
+ * Returns inline style + CSS custom property overrides for a project's custom board background
+ * so board toolbar controls and text automatically stay legible on both light and dark colors.
+ * Returns undefined when no custom background is set (inherits active theme canvas).
+ */
+export function getProjectCanvasStyle(
+  backgroundColor?: string | null,
+): Record<string, string> | undefined {
+  if (!isValidHexColor(backgroundColor)) {
+    return undefined;
+  }
+  const hex = backgroundColor.trim().toUpperCase();
+  const light = isLightHex(hex, 0.56);
+  if (light) {
+    return {
+      backgroundColor: hex,
+      '--color-bg-board': hex,
+      '--color-text-board': '#0F172A',
+      '--color-text-board-muted': '#475569',
+      '--color-board-control-bg': 'rgba(255, 255, 255, 0.86)',
+      '--color-board-control-hover': '#FFFFFF',
+      '--color-board-control-border': 'rgba(15, 23, 42, 0.18)',
+    };
+  }
+  return {
+    backgroundColor: hex,
+    '--color-bg-board': hex,
+    '--color-text-board': '#F8FAFC',
+    '--color-text-board-muted': '#CBD5E1',
+    '--color-board-control-bg': 'rgba(255, 255, 255, 0.10)',
+    '--color-board-control-hover': 'rgba(255, 255, 255, 0.18)',
+    '--color-board-control-border': 'rgba(255, 255, 255, 0.22)',
+  };
+}
 
 export const PROJECT_ACCENT_COLORS = [
   '#1E7F74',
@@ -108,7 +209,7 @@ export function getListPreset(color?: string | null): ListColorPreset {
   return { name: 'Custom', hex: color, surface: color, dot: '#475569', border: '#CBD5E1' };
 }
 
-export function isLightHex(hex: string): boolean {
+export function isLightHex(hex: string, threshold = 0.68): boolean {
   const cleaned = hex.replace('#', '');
   if (cleaned.length !== 6) {
     return false;
@@ -117,7 +218,7 @@ export function isLightHex(hex: string): boolean {
   const g = parseInt(cleaned.slice(2, 4), 16);
   const b = parseInt(cleaned.slice(4, 6), 16);
   const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-  return luminance > 0.68;
+  return luminance > threshold;
 }
 
 export function getInitials(name: string): string {

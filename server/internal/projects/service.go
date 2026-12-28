@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -32,6 +33,8 @@ var (
 	ErrInvalidInput     = errors.New("invalid input")
 	ErrLastProjectOwner = errors.New("cannot remove or demote the last project owner")
 	ErrUserNotFound     = errors.New("target user not found or deactivated")
+
+	hexColorRegex = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)
 )
 
 // ProjectMemberPreview is lightweight display metadata for project tile avatar stacks.
@@ -98,7 +101,7 @@ func NewService(pool *pgxpool.Pool) *Service {
 func (s *Service) ListProjects(ctx context.Context, callerUserID uuid.UUID) ([]ProjectSummary, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT
-			p.id, p.name, p.description, p.created_at, p.updated_at, pm.role,
+			p.id, p.name, p.description, p.background_color, p.created_at, p.updated_at, pm.role,
 			(
 				SELECT COUNT(*)
 				FROM boards b
@@ -149,7 +152,7 @@ func (s *Service) ListProjects(ctx context.Context, callerUserID uuid.UUID) ([]P
 		var ps ProjectSummary
 		var rawPreview []byte
 		if err := rows.Scan(
-			&ps.ID, &ps.Name, &ps.Description, &ps.CreatedAt, &ps.UpdatedAt, &ps.Role,
+			&ps.ID, &ps.Name, &ps.Description, &ps.BackgroundColor, &ps.CreatedAt, &ps.UpdatedAt, &ps.Role,
 			&ps.BoardCount, &ps.MemberCount, &rawPreview,
 		); err != nil {
 			return nil, fmt.Errorf("scan project: %w", err)
@@ -165,7 +168,7 @@ func (s *Service) ListProjects(ctx context.Context, callerUserID uuid.UUID) ([]P
 }
 
 // CreateProject creates a new project and adds the caller as project owner in one transaction.
-func (s *Service) CreateProject(ctx context.Context, callerUserID uuid.UUID, rawName string, rawDesc *string) (ProjectSummary, error) {
+func (s *Service) CreateProject(ctx context.Context, callerUserID uuid.UUID, rawName string, rawDesc *string, rawBackgroundColor ...*string) (ProjectSummary, error) {
 	name, err := validateName(rawName)
 	if err != nil {
 		return ProjectSummary{}, err
@@ -174,14 +177,22 @@ func (s *Service) CreateProject(ctx context.Context, callerUserID uuid.UUID, raw
 	if err != nil {
 		return ProjectSummary{}, err
 	}
+	var bgInput *string
+	if len(rawBackgroundColor) > 0 {
+		bgInput = rawBackgroundColor[0]
+	}
+	bgColor, err := validateBackgroundColor(bgInput)
+	if err != nil {
+		return ProjectSummary{}, err
+	}
 
 	var out ProjectSummary
 	err = db.WithTx(ctx, s.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, `
-			INSERT INTO projects (name, description)
-			VALUES ($1, $2)
-			RETURNING id, name, description, created_at, updated_at
-		`, name, desc).Scan(&out.ID, &out.Name, &out.Description, &out.CreatedAt, &out.UpdatedAt); err != nil {
+			INSERT INTO projects (name, description, background_color)
+			VALUES ($1, $2, $3)
+			RETURNING id, name, description, background_color, created_at, updated_at
+		`, name, desc, bgColor).Scan(&out.ID, &out.Name, &out.Description, &out.BackgroundColor, &out.CreatedAt, &out.UpdatedAt); err != nil {
 			return fmt.Errorf("insert project: %w", err)
 		}
 
@@ -201,54 +212,80 @@ func (s *Service) CreateProject(ctx context.Context, callerUserID uuid.UUID, raw
 	return out, nil
 }
 
-// UpdateProject updates a project's name and/or description (project owner or admin).
-func (s *Service) UpdateProject(ctx context.Context, callerUserID, projectID uuid.UUID, rawName *string, rawDesc *string, hasDesc bool) (model.Project, error) {
-	role, ok, err := auth.ResolveProjectRole(ctx, s.pool, projectID, callerUserID)
+// ProjectPatch represents optional fields that can be updated on a project.
+type ProjectPatch struct {
+	Name               *string
+	Description        *string
+	HasDescription     bool
+	BackgroundColor    *string
+	HasBackgroundColor bool
+}
+
+// UpdateProject updates a project's name, description, and/or background color (project owner or admin).
+func (s *Service) UpdateProject(ctx context.Context, callerUserID, projectID uuid.UUID, patch ProjectPatch) (model.Project, error) {
+	var cur model.Project
+	err := db.WithTx(ctx, s.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		role, ok, err := auth.ResolveProjectRole(ctx, tx, projectID, callerUserID)
+		if err != nil {
+			return err
+		}
+		if !ok || !auth.CanManageProject(role) {
+			return ErrForbidden
+		}
+
+		err = tx.QueryRow(ctx, `
+			SELECT id, name, description, background_color, created_at, updated_at
+			FROM projects
+			WHERE id = $1 AND deleted_at IS NULL
+			FOR UPDATE
+		`, projectID).Scan(&cur.ID, &cur.Name, &cur.Description, &cur.BackgroundColor, &cur.CreatedAt, &cur.UpdatedAt)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("load project: %w", err)
+		}
+
+		if patch.Name != nil {
+			name, err := validateName(*patch.Name)
+			if err != nil {
+				return err
+			}
+			cur.Name = name
+		}
+		if patch.HasDescription {
+			desc, err := validateDescription(patch.Description)
+			if err != nil {
+				return err
+			}
+			cur.Description = desc
+		}
+		if patch.HasBackgroundColor {
+			bg, err := validateBackgroundColor(patch.BackgroundColor)
+			if err != nil {
+				return err
+			}
+			cur.BackgroundColor = bg
+		}
+
+		err = tx.QueryRow(ctx, `
+			UPDATE projects
+			SET name = $1, description = $2, background_color = $3, updated_at = now()
+			WHERE id = $4 AND deleted_at IS NULL
+			RETURNING id, name, description, background_color, created_at, updated_at
+		`, cur.Name, cur.Description, cur.BackgroundColor, projectID).Scan(
+			&cur.ID, &cur.Name, &cur.Description, &cur.BackgroundColor, &cur.CreatedAt, &cur.UpdatedAt,
+		)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("update project: %w", err)
+		}
+		return nil
+	})
 	if err != nil {
 		return model.Project{}, err
-	}
-	if !ok || !auth.CanManageProject(role) {
-		return model.Project{}, ErrForbidden
-	}
-
-	var cur model.Project
-	err = s.pool.QueryRow(ctx, `
-		SELECT id, name, description, created_at, updated_at
-		FROM projects WHERE id = $1 AND deleted_at IS NULL
-	`, projectID).Scan(&cur.ID, &cur.Name, &cur.Description, &cur.CreatedAt, &cur.UpdatedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return model.Project{}, ErrNotFound
-	}
-	if err != nil {
-		return model.Project{}, fmt.Errorf("load project: %w", err)
-	}
-
-	if rawName != nil {
-		name, err := validateName(*rawName)
-		if err != nil {
-			return model.Project{}, err
-		}
-		cur.Name = name
-	}
-	if hasDesc {
-		desc, err := validateDescription(rawDesc)
-		if err != nil {
-			return model.Project{}, err
-		}
-		cur.Description = desc
-	}
-
-	err = s.pool.QueryRow(ctx, `
-		UPDATE projects
-		SET name = $1, description = $2, updated_at = now()
-		WHERE id = $3 AND deleted_at IS NULL
-		RETURNING id, name, description, created_at, updated_at
-	`, cur.Name, cur.Description, projectID).Scan(&cur.ID, &cur.Name, &cur.Description, &cur.CreatedAt, &cur.UpdatedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return model.Project{}, ErrNotFound
-	}
-	if err != nil {
-		return model.Project{}, fmt.Errorf("update project: %w", err)
 	}
 	return cur, nil
 }
@@ -1165,6 +1202,21 @@ func validateDescription(raw *string) (*string, error) {
 		return nil, nil
 	}
 	return &trimmed, nil
+}
+
+func validateBackgroundColor(raw *string) (*string, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	trimmed := strings.TrimSpace(*raw)
+	if trimmed == "" {
+		return nil, nil
+	}
+	if !hexColorRegex.MatchString(trimmed) {
+		return nil, ErrInvalidInput
+	}
+	upper := strings.ToUpper(trimmed)
+	return &upper, nil
 }
 
 func isValidProjectRole(r model.ProjectRole) bool {

@@ -69,6 +69,7 @@ export interface ProjectSummary {
   id: string;
   name: string;
   description?: string | null;
+  backgroundColor?: string | null;
   createdAt: string;
   updatedAt: string;
   deletedAt?: string | null;

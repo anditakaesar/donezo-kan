@@ -12,6 +12,7 @@ import {
   ExternalLink,
   FileArchive,
   FileText,
+  ImagePlus,
   Paperclip,
   RefreshCw,
   Trash2,
@@ -44,6 +45,10 @@ export interface CardAttachmentsSectionProps {
   preloadedAttachments?: CardAttachmentEntity[];
   /** Optional ref wired to open the hidden file picker from the CardDetailModal sidebar button. */
   triggerUploadRef?: MutableRefObject<(() => void) | null>;
+  /** Incremented by parent when an inline image is uploaded from Description/Comments. */
+  refreshSignal?: number;
+  /** Inserts an existing image attachment as Markdown into the card's Description editor. */
+  onInsertIntoDescription?: (att: CardAttachmentEntity) => void;
 }
 
 function isArchiveExt(filename: string): boolean {
@@ -67,6 +72,8 @@ export function CardAttachmentsSection({
   readOnly = false,
   preloadedAttachments,
   triggerUploadRef,
+  refreshSignal = 0,
+  onInsertIntoDescription,
 }: CardAttachmentsSectionProps) {
   const [attachments, setAttachments] = useState<CardAttachmentEntity[]>(
     preloadedAttachments ?? [],
@@ -126,6 +133,14 @@ export function CardAttachmentsSection({
     void loadAttachments(controller.signal);
     return () => controller.abort();
   }, [boardId, cardId, isOnline, loadAttachments, preloadedAttachments]);
+
+  useEffect(() => {
+    if (preloadedAttachments !== undefined) return;
+    if (refreshSignal <= 0 || !isOnline) return;
+    const controller = new AbortController();
+    void loadAttachments(controller.signal);
+    return () => controller.abort();
+  }, [refreshSignal, isOnline, loadAttachments, preloadedAttachments]);
 
   useEffect(() => {
     if (!triggerUploadRef) return;
@@ -431,6 +446,18 @@ export function CardAttachmentsSection({
 
                     {/* Row actions — uniform h-8 */}
                     <div className="flex items-center gap-1 shrink-0">
+                      {att.isImage && canWrite && !readOnly && onInsertIntoDescription && (
+                        <button
+                          type="button"
+                          onClick={() => onInsertIntoDescription(att)}
+                          title="Insert image into description"
+                          aria-label={`Insert ${att.filename} into description`}
+                          className="h-8 px-2.5 inline-flex items-center gap-1 border border-border-light bg-surface-modal hover:bg-surface-hover text-xs font-medium text-text-primary cursor-pointer shadow-block-xs"
+                        >
+                          <ImagePlus className="h-3.5 w-3.5 text-brand-primary" />
+                          <span className="hidden md:inline">Insert</span>
+                        </button>
+                      )}
                       <a
                         href={downloadUrl}
                         download={att.filename}

@@ -42,10 +42,12 @@ func ResolveBoardAccess(ctx context.Context, q Querier, boardID, userID uuid.UUI
 		FROM boards b
 		JOIN projects p
 			ON p.id = b.project_id AND p.deleted_at IS NULL
+		JOIN users u
+			ON u.id = $2 AND u.is_deactivated = false
 		LEFT JOIN project_members pm
-			ON pm.project_id = b.project_id AND pm.user_id = $2
+			ON pm.project_id = b.project_id AND pm.user_id = u.id
 		LEFT JOIN board_members bm
-			ON bm.board_id = b.id AND bm.user_id = $2
+			ON bm.board_id = b.id AND bm.user_id = u.id
 		WHERE b.id = $1
 			AND b.deleted_at IS NULL
 			AND (
@@ -70,6 +72,7 @@ func ResolveProjectRole(ctx context.Context, q Querier, projectID, userID uuid.U
 		SELECT pm.role
 		FROM project_members pm
 		JOIN projects p ON p.id = pm.project_id AND p.deleted_at IS NULL
+		JOIN users u ON u.id = pm.user_id AND u.is_deactivated = false
 		WHERE pm.project_id = $1
 			AND pm.user_id = $2
 	`, projectID, userID).Scan(&role)

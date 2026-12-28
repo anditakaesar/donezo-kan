@@ -776,6 +776,85 @@ func TestCardStartDateLWWAndValidation(t *testing.T) {
 	if len(snap.Cards) != 1 || snap.Cards[0].StartDate == nil || !snap.Cards[0].StartDate.Equal(newerStart) {
 		t.Fatalf("unexpected snapshot startDate: %+v", snap.Cards)
 	}
+
+	// Single-field CARD_UPDATED setting startDate after existing dueDate must be rejected (B6).
+	invalidLateStart := due.Add(24 * time.Hour)
+	if _, err := svc.ApplyOp(ctx, board.ID, owner, model.OpRequest{
+		OpID: uuid.New(), ClientID: cid, Type: model.EventCardUpdated, HLC: hlcAt(20),
+		Payload: mustRaw(t, map[string]any{"cardId": cardID, "startDate": invalidLateStart}),
+	}); !errors.Is(err, ErrInvalidPayload) {
+		t.Fatalf("expected ErrInvalidPayload for single-field startDate > existing dueDate, got %v", err)
+	}
+
+	// Single-field CARD_UPDATED setting dueDate before existing startDate must also be rejected (B6).
+	invalidEarlyDue := newerStart.Add(-24 * time.Hour)
+	if _, err := svc.ApplyOp(ctx, board.ID, owner, model.OpRequest{
+		OpID: uuid.New(), ClientID: cid, Type: model.EventCardUpdated, HLC: hlcAt(21),
+		Payload: mustRaw(t, map[string]any{"cardId": cardID, "dueDate": invalidEarlyDue}),
+	}); !errors.Is(err, ErrInvalidPayload) {
+		t.Fatalf("expected ErrInvalidPayload for single-field dueDate < existing startDate, got %v", err)
+	}
+}
+
+func TestDeactivatedUserRejectedAsTaskAssignee(t *testing.T) {
+	pool, _, svc, projSvc := setupSyncTestEnv(t)
+	ctx := context.Background()
+
+	owner := createSyncTestUser(t, pool, "task-deact-owner@example.com", "Owner")
+	member := createSyncTestUser(t, pool, "task-deact-member@example.com", "Member")
+	proj, err := projSvc.CreateProject(ctx, owner, "Task Deact Proj", nil)
+	if err != nil {
+		t.Fatalf("CreateProject: %v", err)
+	}
+	board, err := projSvc.CreateBoard(ctx, owner, proj.ID, "Task Deact Board")
+	if err != nil {
+		t.Fatalf("CreateBoard: %v", err)
+	}
+	if _, err := projSvc.UpsertBoardMember(ctx, owner, board.ID, &member, "", model.BoardRoleEditor, true); err != nil {
+		t.Fatalf("UpsertBoardMember: %v", err)
+	}
+
+	cid := uuid.New()
+	nowMs := time.Now().UTC().UnixMilli()
+	hlcAt := func(c uint16) string { return (hlc.HLC{WallMs: nowMs, Counter: c}).String() }
+
+	listID := uuid.New()
+	cardID := uuid.New()
+	taskListID := uuid.New()
+	if _, err := svc.ApplyOp(ctx, board.ID, owner, model.OpRequest{
+		OpID: uuid.New(), ClientID: cid, Type: model.EventListCreated, HLC: hlcAt(1),
+		Payload: mustRaw(t, map[string]any{"listId": listID, "title": "Todo", "position": 65536.0}),
+	}); err != nil {
+		t.Fatalf("create list: %v", err)
+	}
+	if _, err := svc.ApplyOp(ctx, board.ID, owner, model.OpRequest{
+		OpID: uuid.New(), ClientID: cid, Type: model.EventCardCreated, HLC: hlcAt(2),
+		Payload: mustRaw(t, map[string]any{"cardId": cardID, "listId": listID, "title": "Card", "position": 65536.0}),
+	}); err != nil {
+		t.Fatalf("create card: %v", err)
+	}
+	if _, err := svc.ApplyOp(ctx, board.ID, owner, model.OpRequest{
+		OpID: uuid.New(), ClientID: cid, Type: model.EventTaskListCreated, HLC: hlcAt(3),
+		Payload: mustRaw(t, map[string]any{"taskListId": taskListID, "cardId": cardID, "name": "Checklist", "position": 65536.0}),
+	}); err != nil {
+		t.Fatalf("create task list: %v", err)
+	}
+
+	// Deactivate member while leaving their board_members row in place.
+	if _, err := pool.Exec(ctx, `UPDATE users SET is_deactivated = true WHERE id = $1`, member); err != nil {
+		t.Fatalf("deactivate member: %v", err)
+	}
+
+	// Assigning deactivated user via TASK_CREATED must fail with ErrInvalidPayload (S4).
+	if _, err := svc.ApplyOp(ctx, board.ID, owner, model.OpRequest{
+		OpID: uuid.New(), ClientID: cid, Type: model.EventTaskCreated, HLC: hlcAt(4),
+		Payload: mustRaw(t, map[string]any{
+			"taskId": uuid.New(), "taskListId": taskListID, "name": "Do thing",
+			"position": 65536.0, "assigneeUserId": member,
+		}),
+	}); !errors.Is(err, ErrInvalidPayload) {
+		t.Fatalf("expected ErrInvalidPayload assigning deactivated user on TASK_CREATED, got %v", err)
+	}
 }
 
 func TestCardArchiveUnarchiveHiddenListAndListDeleteSafety(t *testing.T) {

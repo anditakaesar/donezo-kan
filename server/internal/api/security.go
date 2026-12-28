@@ -73,13 +73,13 @@ func isSensitiveTokenPath(path string) bool {
 		strings.HasPrefix(path, "/api/auth/")
 }
 
-// WriteDeadlineMiddleware applies a per-request write deadline via http.ResponseController
-// for REST API routes without imposing server-wide WriteTimeout on long-lived WebSockets.
+// WriteDeadlineMiddleware applies per-request read and write deadlines via http.ResponseController
+// for REST API routes without imposing server-wide ReadTimeout/WriteTimeout on long-lived WebSockets.
 func WriteDeadlineMiddleware(timeout time.Duration) func(http.Handler) http.Handler {
-	return routeAwareWriteDeadlineMiddleware(timeout, 2*time.Minute)
+	return routeAwareDeadlineMiddleware(timeout, 2*time.Minute)
 }
 
-func routeAwareWriteDeadlineMiddleware(defaultTimeout, attachmentTimeout time.Duration) func(http.Handler) http.Handler {
+func routeAwareDeadlineMiddleware(defaultTimeout, attachmentTimeout time.Duration) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			d := defaultTimeout
@@ -87,7 +87,15 @@ func routeAwareWriteDeadlineMiddleware(defaultTimeout, attachmentTimeout time.Du
 				d = attachmentTimeout
 			}
 			rc := http.NewResponseController(w)
-			_ = rc.SetWriteDeadline(time.Now().Add(d))
+			deadline := time.Now().Add(d)
+			_ = rc.SetReadDeadline(deadline)
+			_ = rc.SetWriteDeadline(deadline)
+			defer func() {
+				// Clear per-request deadlines before returning a keep-alive TCP socket to the pool
+				// so a subsequent GET /ws upgrade on the same connection never inherits a stale deadline.
+				_ = rc.SetReadDeadline(time.Time{})
+				_ = rc.SetWriteDeadline(time.Time{})
+			}()
 			next.ServeHTTP(w, r)
 		})
 	}

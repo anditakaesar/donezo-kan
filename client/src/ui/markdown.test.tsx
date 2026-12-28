@@ -10,6 +10,9 @@ describe('SafeMarkdown XSS & URL sanitization', () => {
     expect(sanitizeMarkdownUrl('data:text/html,<script>alert(1)</script>')).toBe('');
     expect(sanitizeMarkdownUrl('vbscript:msgbox(1)')).toBe('');
     expect(sanitizeMarkdownUrl('//evil.example.com/phish')).toBe('');
+    expect(sanitizeMarkdownUrl('/\\evil.example.com/phish')).toBe('');
+    expect(sanitizeMarkdownUrl('/\t/evil.example.com/phish')).toBe('');
+    expect(sanitizeMarkdownUrl('/projects/foo\\bar')).toBe('');
   });
 
   it('allows safe http, https, mailto, and relative URLs', () => {
@@ -45,5 +48,23 @@ describe('SafeMarkdown XSS & URL sanitization', () => {
     expect(html).toContain('<strong>world</strong>');
     expect(html).toContain('href="https://example.com"');
     expect(html).toContain('rel="noopener noreferrer nofollow"');
+  });
+
+  it('renders verified first-party attachment images while blocking external and data: images', () => {
+    const validAttachmentUrl =
+      '/api/boards/11111111-1111-4111-8111-111111111111/cards/22222222-2222-4222-8222-222222222222/attachments/33333333-3333-4333-8333-333333333333/download?inline=1';
+    const payload = [
+      `![Architecture diagram](${validAttachmentUrl})`,
+      '![External tracker](https://evil.example/pixel.png)',
+      '![Inline data](data:image/png;base64,iVBORw0KGgo=)',
+    ].join('\n\n');
+
+    const html = renderToStaticMarkup(<SafeMarkdown content={payload} />);
+
+    expect(html).toContain(`<img src="${validAttachmentUrl}" alt="Architecture diagram"`);
+    expect(html).not.toContain('https://evil.example/pixel.png');
+    expect(html).not.toContain('data:image/png');
+    expect(html).toContain('[image: External tracker]');
+    expect(html).toContain('[image: Inline data]');
   });
 });

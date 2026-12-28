@@ -332,8 +332,45 @@ export class SyncIDB {
     }
     const db = await this.open();
     const tx = db.transaction(STORE_BOARD_SNAPSHOTS, 'readwrite');
-    tx.objectStore(STORE_BOARD_SNAPSHOTS).put(freshSnapshot);
+    tx.objectStore(STORE_BOARD_SNAPSHOTS).put(normalizeSnapshot(freshSnapshot));
     await txDone(tx);
+  }
+
+  /**
+   * Monotonically refreshes a cached snapshot while preserving pending outbox operations.
+   * If IndexedDB already holds a newer `lastSeq` (e.g. a concurrent `commitSyncedOp` finished
+   * while `GET /snapshot` was in flight), preserves the newer entity state & sequence while
+   * refreshing board-level metadata (`name`, `members`, `effectiveRole`, `canComment`, `serverTimeMs`).
+   */
+  async mergeRefreshedSnapshotKeepOutbox(
+    boardId: string,
+    freshSnapshot: BoardSnapshot,
+  ): Promise<BoardSnapshot> {
+    if (freshSnapshot.boardId !== boardId) {
+      throw new Error(
+        `Snapshot boardId (${freshSnapshot.boardId}) does not match target (${boardId})`,
+      );
+    }
+    const normalizedFresh = normalizeSnapshot(freshSnapshot);
+    const db = await this.open();
+    const tx = db.transaction(STORE_BOARD_SNAPSHOTS, 'readwrite');
+    const store = tx.objectStore(STORE_BOARD_SNAPSHOTS);
+    const existingRaw = (await requestToPromise(store.get(boardId))) as BoardSnapshot | undefined;
+    let stored: BoardSnapshot = normalizedFresh;
+    if (existingRaw && existingRaw.lastSeq > normalizedFresh.lastSeq) {
+      const existing = normalizeSnapshot(existingRaw);
+      stored = {
+        ...existing,
+        name: normalizedFresh.name,
+        members: normalizedFresh.members,
+        effectiveRole: normalizedFresh.effectiveRole,
+        canComment: normalizedFresh.canComment,
+        serverTimeMs: Math.max(existing.serverTimeMs, normalizedFresh.serverTimeMs),
+      };
+    }
+    store.put(stored);
+    await txDone(tx);
+    return stored;
   }
 
   /**

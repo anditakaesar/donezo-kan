@@ -5,10 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
+	stdsync "sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -240,5 +243,118 @@ func TestAttachmentServiceLifecycleRBACArchiveAndCascade(t *testing.T) {
 	}
 	if queued != 1 {
 		t.Fatalf("expected 1 pending blob deletion after card cascade delete, got %d", queued)
+	}
+}
+
+func TestConcurrentUploadsRespectMaxAttachmentsPerCard(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL not set; skipping PostgreSQL attachment concurrency test")
+	}
+	ctx := context.Background()
+	pool, err := db.NewPool(ctx, dsn)
+	if err != nil {
+		t.Fatalf("NewPool: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	if err := db.MigrateUp(ctx, pool); err != nil {
+		t.Fatalf("MigrateUp: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `TRUNCATE users, projects, pending_blob_deletions CASCADE`); err != nil {
+		t.Fatalf("truncate: %v", err)
+	}
+
+	var ownerID uuid.UUID
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO users (email, name, password_hash, is_admin)
+		VALUES ('quota-owner@example.com', 'Owner', 'hash', true)
+		RETURNING id
+	`).Scan(&ownerID); err != nil {
+		t.Fatalf("insert owner: %v", err)
+	}
+
+	projSvc := projects.NewService(pool)
+	syncSvc := syncpkg.NewService(pool, nil)
+	proj, err := projSvc.CreateProject(ctx, ownerID, "Quota Proj", nil)
+	if err != nil {
+		t.Fatalf("CreateProject: %v", err)
+	}
+	board, err := projSvc.CreateBoard(ctx, ownerID, proj.ID, "Quota Board")
+	if err != nil {
+		t.Fatalf("CreateBoard: %v", err)
+	}
+
+	clientID := uuid.New()
+	nowMs := time.Now().UTC().UnixMilli()
+	raw := func(v any) json.RawMessage {
+		b, _ := json.Marshal(v)
+		return b
+	}
+	listID := uuid.New()
+	cardID := uuid.New()
+	if _, err := syncSvc.ApplyOp(ctx, board.ID, ownerID, model.OpRequest{
+		OpID: uuid.New(), ClientID: clientID, Type: model.EventListCreated,
+		HLC: (hlc.HLC{WallMs: nowMs, Counter: 1}).String(),
+		Payload: raw(map[string]any{"listId": listID, "title": "Todo", "position": 65536.0}),
+	}); err != nil {
+		t.Fatalf("create list: %v", err)
+	}
+	if _, err := syncSvc.ApplyOp(ctx, board.ID, ownerID, model.OpRequest{
+		OpID: uuid.New(), ClientID: clientID, Type: model.EventCardCreated,
+		HLC: (hlc.HLC{WallMs: nowMs, Counter: 2}).String(),
+		Payload: raw(map[string]any{"cardId": cardID, "listId": listID, "title": "Quota Card", "position": 65536.0}),
+	}); err != nil {
+		t.Fatalf("create card: %v", err)
+	}
+
+	localDir := t.TempDir()
+	store, err := storage.NewLocalStore(localDir)
+	if err != nil {
+		t.Fatalf("NewLocalStore: %v", err)
+	}
+	const maxPerCard = 3
+	svc := NewService(pool, store, Config{
+		MaxFileSizeBytes:      1024 * 1024,
+		MaxAttachmentsPerCard: maxPerCard,
+		TempDir:               filepath.Join(localDir, ".tmp"),
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	const workers = 8
+	var wg stdsync.WaitGroup
+	startCh := make(chan struct{})
+	var succeeded, limitHit, otherErr atomic.Int32
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			<-startCh
+			_, upErr := svc.Upload(ctx, board.ID, cardID, ownerID, fmt.Sprintf("file-%d.txt", idx), bytes.NewReader([]byte("hello quota")))
+			if upErr == nil {
+				succeeded.Add(1)
+			} else if errors.Is(upErr, ErrTooManyAttachments) {
+				limitHit.Add(1)
+			} else {
+				otherErr.Add(1)
+				t.Errorf("worker %d unexpected upload error: %v", idx, upErr)
+			}
+		}(i)
+	}
+	close(startCh)
+	wg.Wait()
+
+	if otherErr.Load() != 0 {
+		t.Fatalf("unexpected upload errors: %d", otherErr.Load())
+	}
+	if succeeded.Load() != maxPerCard || limitHit.Load() != workers-maxPerCard {
+		t.Fatalf("expected exactly %d uploads to succeed and %d ErrTooManyAttachments; got ok=%d limit=%d",
+			maxPerCard, workers-maxPerCard, succeeded.Load(), limitHit.Load())
+	}
+
+	var dbCount int
+	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM card_attachments WHERE board_id = $1 AND card_id = $2`, board.ID, cardID).Scan(&dbCount); err != nil {
+		t.Fatalf("count card_attachments: %v", err)
+	}
+	if dbCount != maxPerCard {
+		t.Fatalf("expected %d rows in card_attachments, got %d", maxPerCard, dbCount)
 	}
 }

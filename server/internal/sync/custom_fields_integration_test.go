@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	stdsync "sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -302,5 +305,175 @@ func TestCustomFieldGroupsCopyOnAttachLWWRebalanceArchiveAndRBAC(t *testing.T) {
 	if len(snapFinal.CustomFieldGroups) != 1 || len(snapFinal.CustomFields) != 1 || snapFinal.CustomFields[0].ID != appliedFieldID {
 		t.Fatalf("expected only group2 and appliedField remaining, got groups=%+v fields=%+v",
 			snapFinal.CustomFieldGroups, snapFinal.CustomFields)
+	}
+}
+
+func TestCustomFieldConcurrentQuotaAndDeleteNoDeadlock(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL not set; skipping PostgreSQL custom fields concurrency test")
+	}
+	ctx := context.Background()
+	pool, err := db.NewPool(ctx, dsn)
+	if err != nil {
+		t.Fatalf("NewPool: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	if err := db.MigrateUp(ctx, pool); err != nil {
+		t.Fatalf("MigrateUp: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `TRUNCATE users, projects CASCADE`); err != nil {
+		t.Fatalf("truncate setup: %v", err)
+	}
+
+	var ownerID uuid.UUID
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO users (email, name, password_hash, is_admin)
+		VALUES ('cf-conc@example.com', 'CF Conc', 'hash', true)
+		RETURNING id
+	`).Scan(&ownerID); err != nil {
+		t.Fatalf("insert owner: %v", err)
+	}
+	projSvc := projects.NewService(pool)
+	svc := NewService(pool, nil)
+	proj, err := projSvc.CreateProject(ctx, ownerID, "CF Conc Proj", nil)
+	if err != nil {
+		t.Fatalf("CreateProject: %v", err)
+	}
+	board, err := projSvc.CreateBoard(ctx, ownerID, proj.ID, "CF Conc Board")
+	if err != nil {
+		t.Fatalf("CreateBoard: %v", err)
+	}
+
+	raw := func(v any) json.RawMessage {
+		b, _ := json.Marshal(v)
+		return b
+	}
+	baseMs := time.Now().UTC().UnixMilli()
+	hlcAt := func(c uint16) string { return (hlc.HLC{WallMs: baseMs, Counter: c}).String() }
+	cid := uuid.New()
+
+	listID := uuid.New()
+	cardID := uuid.New()
+	groupID := uuid.New()
+	if _, err := svc.ApplyOp(ctx, board.ID, ownerID, model.OpRequest{
+		OpID: uuid.New(), ClientID: cid, Type: model.EventListCreated, HLC: hlcAt(1),
+		Payload: raw(map[string]any{"listId": listID, "title": "Todo", "position": 65536.0}),
+	}); err != nil {
+		t.Fatalf("create list: %v", err)
+	}
+	if _, err := svc.ApplyOp(ctx, board.ID, ownerID, model.OpRequest{
+		OpID: uuid.New(), ClientID: cid, Type: model.EventCardCreated, HLC: hlcAt(2),
+		Payload: raw(map[string]any{"cardId": cardID, "listId": listID, "title": "Quota Card", "position": 65536.0}),
+	}); err != nil {
+		t.Fatalf("create card: %v", err)
+	}
+	if _, err := svc.ApplyOp(ctx, board.ID, ownerID, model.OpRequest{
+		OpID: uuid.New(), ClientID: cid, Type: model.EventCustomFieldGroupCreated, HLC: hlcAt(3),
+		Payload: raw(map[string]any{"groupId": groupID, "cardId": cardID, "name": "Quota Group", "position": 65536.0}),
+	}); err != nil {
+		t.Fatalf("create group: %v", err)
+	}
+
+	// Pre-populate MaxCustomFieldsPerGroup - 2 fields.
+	for i := 0; i < MaxCustomFieldsPerGroup-2; i++ {
+		if _, err := svc.ApplyOp(ctx, board.ID, ownerID, model.OpRequest{
+			OpID: uuid.New(), ClientID: cid, Type: model.EventCustomFieldCreated, HLC: hlcAt(uint16(10 + i)),
+			Payload: raw(map[string]any{
+				"fieldId": uuid.New(), "groupId": groupID,
+				"name": fmt.Sprintf("Field %d", i), "value": "", "position": float64(65536 * (i + 1)),
+			}),
+		}); err != nil {
+			t.Fatalf("seed field %d: %v", i, err)
+		}
+	}
+
+	// 1. Race 6 concurrent CUSTOM_FIELD_CREATED calls -> only 2 may succeed (S3).
+	var wg stdsync.WaitGroup
+	startCh := make(chan struct{})
+	var okCount, invalidCount atomic.Int32
+	for i := 0; i < 6; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			<-startCh
+			_, opErr := svc.ApplyOp(ctx, board.ID, ownerID, model.OpRequest{
+				OpID: uuid.New(), ClientID: uuid.New(), Type: model.EventCustomFieldCreated,
+				HLC: hlcAt(uint16(200 + idx)),
+				Payload: raw(map[string]any{
+					"fieldId": uuid.New(), "groupId": groupID,
+					"name": fmt.Sprintf("Race %d", idx), "value": "", "position": float64(65536 * (100 + idx)),
+				}),
+			})
+			if opErr == nil {
+				okCount.Add(1)
+			} else if errors.Is(opErr, ErrInvalidPayload) {
+				invalidCount.Add(1)
+			} else {
+				t.Errorf("concurrent field create %d unexpected err: %v", idx, opErr)
+			}
+		}(i)
+	}
+	close(startCh)
+	wg.Wait()
+
+	if okCount.Load() != 2 || invalidCount.Load() != 4 {
+		t.Fatalf("expected 2 succeeded and 4 ErrInvalidPayload, got ok=%d invalid=%d", okCount.Load(), invalidCount.Load())
+	}
+
+	// 2. Race CARD_DELETED against concurrent custom field & group mutations -> zero deadlocks (B3).
+	for round := 0; round < 5; round++ {
+		cID := uuid.New()
+		gID := uuid.New()
+		fID := uuid.New()
+		baseCounter := uint16(500 + round*20)
+		if _, err := svc.ApplyOp(ctx, board.ID, ownerID, model.OpRequest{
+			OpID: uuid.New(), ClientID: cid, Type: model.EventCardCreated, HLC: hlcAt(baseCounter),
+			Payload: raw(map[string]any{"cardId": cID, "listId": listID, "title": "Race Delete", "position": float64(65536 * (round + 2))}),
+		}); err != nil {
+			t.Fatalf("round %d create card: %v", round, err)
+		}
+		if _, err := svc.ApplyOp(ctx, board.ID, ownerID, model.OpRequest{
+			OpID: uuid.New(), ClientID: cid, Type: model.EventCustomFieldGroupCreated, HLC: hlcAt(baseCounter + 1),
+			Payload: raw(map[string]any{
+				"groupId": gID, "cardId": cID, "name": "Group", "position": 65536.0,
+				"fields": []map[string]any{{"fieldId": fID, "name": "F1", "position": 65536.0}},
+			}),
+		}); err != nil {
+			t.Fatalf("round %d create group: %v", round, err)
+		}
+
+		var rwg stdsync.WaitGroup
+		goCh := make(chan struct{})
+		ops := []model.OpRequest{
+			{
+				OpID: uuid.New(), ClientID: uuid.New(), Type: model.EventCardDeleted, HLC: hlcAt(baseCounter + 2),
+				Payload: raw(map[string]any{"cardId": cID}),
+			},
+			{
+				OpID: uuid.New(), ClientID: uuid.New(), Type: model.EventCustomFieldGroupUpdated, HLC: hlcAt(baseCounter + 3),
+				Payload: raw(map[string]any{"groupId": gID, "name": "Renamed"}),
+			},
+			{
+				OpID: uuid.New(), ClientID: uuid.New(), Type: model.EventCustomFieldUpdated, HLC: hlcAt(baseCounter + 4),
+				Payload: raw(map[string]any{"fieldId": fID, "value": "Updated"}),
+			},
+			{
+				OpID: uuid.New(), ClientID: uuid.New(), Type: model.EventCustomFieldDeleted, HLC: hlcAt(baseCounter + 5),
+				Payload: raw(map[string]any{"fieldId": fID}),
+			},
+		}
+		for _, op := range ops {
+			rwg.Add(1)
+			go func(req model.OpRequest) {
+				defer rwg.Done()
+				<-goCh
+				if _, err := svc.ApplyOp(ctx, board.ID, ownerID, req); err != nil {
+					t.Errorf("round %d op %s failed (possible deadlock): %v", round, req.Type, err)
+				}
+			}(op)
+		}
+		close(goCh)
+		rwg.Wait()
 	}
 }

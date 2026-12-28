@@ -2,9 +2,9 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Plus, Search, Settings, Trash2, Users } from 'lucide-react';
 import { ApiError, defaultApiClient } from '../../api/client';
 import type { ProjectSummary } from '../../types/auth';
-import { getProjectAccent } from '../../ui/presets';
 import { buildBoardUrl, navigate } from '../../ui/router';
 import { Avatar, Modal } from '../ui/Primitives';
+import { ProjectBackgroundPicker, ProjectCoverArtwork } from './ProjectBackgroundPicker';
 
 type SortOption = 'updated' | 'name';
 
@@ -47,6 +47,7 @@ export function ProjectsPage({
   const [editingProject, setEditingProject] = useState<ProjectSummary | null>(null);
   const [formName, setFormName] = useState('');
   const [formDesc, setFormDesc] = useState('');
+  const [formBackgroundColor, setFormBackgroundColor] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -76,6 +77,7 @@ export function ProjectsPage({
     setEditingProject(null);
     setFormName('');
     setFormDesc('');
+    setFormBackgroundColor(null);
     setFormError(null);
     setModalOpen(true);
   }
@@ -84,6 +86,7 @@ export function ProjectsPage({
     setEditingProject(project);
     setFormName(project.name);
     setFormDesc(project.description ?? '');
+    setFormBackgroundColor(project.backgroundColor ?? null);
     setFormError(null);
     setModalOpen(true);
   }
@@ -98,14 +101,25 @@ export function ProjectsPage({
         const { project: updated } = await defaultApiClient.updateProject(editingProject.id, {
           name: formName,
           description: descValue,
+          backgroundColor: formBackgroundColor,
         });
         setProjects((prev) =>
-          prev.map((p) => (p.id === updated.id ? { ...p, ...updated } : p)),
+          prev.map((p) =>
+            p.id === updated.id
+              ? {
+                  ...p,
+                  ...updated,
+                  description: updated.description ?? null,
+                  backgroundColor: updated.backgroundColor ?? null,
+                }
+              : p,
+          ),
         );
       } else {
         const { project: created } = await defaultApiClient.createProject({
           name: formName,
           description: descValue,
+          backgroundColor: formBackgroundColor,
         });
         setProjects((prev) => [
           ...prev,
@@ -256,7 +270,6 @@ export function ProjectsPage({
         ) : (
           <div className="mt-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
             {visibleProjects.map((project) => {
-              const accent = getProjectAccent(project.id);
               const canManage = project.role === 'owner' || project.role === 'admin';
               const previews = project.memberPreview ?? [];
               const extraMembers = Math.max(0, (project.memberCount ?? previews.length) - previews.length);
@@ -274,9 +287,9 @@ export function ProjectsPage({
                       void handleOpenProject(project);
                     }
                   }}
-                  className="group relative flex flex-col justify-between border border-bg-tile-border bg-bg-tile overflow-hidden hover:border-brand-primary transition-all cursor-pointer shadow-block-sm hover:shadow-block-md min-h-[188px]"
+                  className="group relative flex flex-col justify-between border border-bg-tile-border bg-bg-tile overflow-hidden hover:border-brand-primary transition-all cursor-pointer shadow-block-sm hover:shadow-block-md min-h-[228px]"
                 >
-                  <div className="h-1 w-full" style={{ backgroundColor: accent }} />
+                  <ProjectCoverArtwork backgroundColor={project.backgroundColor} heightClass="h-16" />
                   <div className="p-5 flex-1 flex flex-col justify-between">
                     <div>
                       <div className="flex items-start justify-between gap-2">
@@ -334,7 +347,7 @@ export function ProjectsPage({
             <button
               type="button"
               onClick={openCreateModal}
-              className="flex flex-col items-center justify-center gap-2.5 border border-dashed border-bg-tile-border bg-bg-tile/60 hover:bg-bg-tile hover:border-brand-primary text-text-projects-muted hover:text-text-projects transition-all cursor-pointer min-h-[188px] shadow-block-xs"
+              className="flex flex-col items-center justify-center gap-2.5 border border-dashed border-bg-tile-border bg-bg-tile/60 hover:bg-bg-tile hover:border-brand-primary text-text-projects-muted hover:text-text-projects transition-all cursor-pointer min-h-[228px] shadow-block-xs"
             >
               <span className="h-9 w-9 border border-bg-tile-border flex items-center justify-center">
                 <Plus className="h-4 w-4" />
@@ -388,6 +401,11 @@ export function ProjectsPage({
               className="w-full border border-border-light bg-surface-modal px-3 py-2 text-sm text-text-primary focus:border-brand-action focus:outline-none focus:ring-2 focus:ring-brand-action/20 shadow-block-xs"
             />
           </div>
+
+          <ProjectBackgroundPicker
+            value={formBackgroundColor}
+            onChange={setFormBackgroundColor}
+          />
 
           {editingProject && (
             <div className="flex items-center justify-between gap-3 bg-surface-subtle border border-border-light px-3.5 py-2.5">

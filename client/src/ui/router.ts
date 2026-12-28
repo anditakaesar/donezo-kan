@@ -65,7 +65,8 @@ export function sanitizeNextPath(raw: string | null | undefined): string {
     trimmed.length > 512 ||
     !trimmed.startsWith('/') ||
     trimmed.startsWith('//') ||
-    trimmed.startsWith('/\\')
+    trimmed.includes('\\') ||
+    /[\u0000-\u001F\u007F]/.test(trimmed)
   ) {
     return '/';
   }
