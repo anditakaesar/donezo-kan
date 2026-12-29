@@ -46,7 +46,7 @@ func TestMigrationsUpDownIdempotent(t *testing.T) {
 
 	expectedTables := []string{
 		"users", "user_preferences", "user_sessions", "auth_tokens",
-		"projects", "project_members", "boards", "board_members",
+		"projects", "project_members", "user_project_preferences", "boards", "board_members",
 		"lists", "cards", "labels", "card_labels", "card_assignees",
 		"task_lists", "tasks", "comments", "notifications",
 		"processed_ops", "board_events",

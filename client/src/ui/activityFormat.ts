@@ -72,6 +72,44 @@ export function formatCardActivity(activity: CardActivityEntity): FormattedActiv
       };
     }
 
+    case 'CARD_DUPLICATED': {
+      const sourceTitle = readString(p, 'sourceCardTitle');
+      const listTitle = readString(p, 'listTitle');
+      if (sourceTitle && listTitle) {
+        return {
+          icon: 'created',
+          segments: [
+            { kind: 'text', text: 'duplicated this card from ' },
+            { kind: 'strong', text: sourceTitle },
+            { kind: 'text', text: ' in ' },
+            { kind: 'strong', text: listTitle },
+          ],
+        };
+      }
+      if (sourceTitle) {
+        return {
+          icon: 'created',
+          segments: [
+            { kind: 'text', text: 'duplicated this card from ' },
+            { kind: 'strong', text: sourceTitle },
+          ],
+        };
+      }
+      if (listTitle) {
+        return {
+          icon: 'created',
+          segments: [
+            { kind: 'text', text: 'duplicated this card in ' },
+            { kind: 'strong', text: listTitle },
+          ],
+        };
+      }
+      return {
+        icon: 'created',
+        segments: [{ kind: 'text', text: 'duplicated this card' }],
+      };
+    }
+
     case 'CARD_MOVED': {
       const fromTitle = readString(p, 'fromListTitle') || 'another list';
       const toTitle = readString(p, 'toListTitle') || 'another list';

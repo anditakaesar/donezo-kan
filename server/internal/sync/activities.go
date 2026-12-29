@@ -39,6 +39,7 @@ type stagedActivity struct {
 var (
 	moveCategoryActions = []string{
 		string(model.ActivityCardCreated),
+		string(model.ActivityCardDuplicated),
 		string(model.ActivityCardMoved),
 		string(model.ActivityCardArchived),
 		string(model.ActivityCardUnarchived),

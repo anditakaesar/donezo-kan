@@ -239,6 +239,7 @@ export interface CommentEntity {
 
 export type CardActivityAction =
   | 'CARD_CREATED'
+  | 'CARD_DUPLICATED'
   | 'CARD_MOVED'
   | 'CARD_ARCHIVED'
   | 'CARD_UNARCHIVED'

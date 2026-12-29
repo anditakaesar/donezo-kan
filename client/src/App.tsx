@@ -355,6 +355,8 @@ export default function App() {
           />
         ) : (
           <ProjectsPage
+            preferences={preferences}
+            onPreferencesUpdated={setPreferences}
             onOpenProjectMembers={(project) =>
               setMembersModal({
                 projectId: project.id,

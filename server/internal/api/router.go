@@ -116,7 +116,9 @@ func NewRouter(deps RouterDeps) http.Handler {
 		}
 		apiMux.Handle("GET /api/projects", auth.RequireAuth(http.HandlerFunc(ph.handleListProjects)))
 		apiMux.Handle("POST /api/projects", auth.RequireAuth(http.HandlerFunc(ph.handleCreateProject)))
+		apiMux.Handle("PUT /api/projects/order", auth.RequireAuth(http.HandlerFunc(ph.handleReorderProjects)))
 		apiMux.Handle("PATCH /api/projects/{projectId}", auth.RequireAuth(http.HandlerFunc(ph.handleUpdateProject)))
+		apiMux.Handle("PUT /api/projects/{projectId}/pin", auth.RequireAuth(http.HandlerFunc(ph.handleSetProjectPinned)))
 		apiMux.Handle("DELETE /api/projects/{projectId}", auth.RequireAuth(http.HandlerFunc(ph.handleDeleteProject)))
 
 		apiMux.Handle("GET /api/projects/{projectId}/members", auth.RequireAuth(http.HandlerFunc(ph.handleListProjectMembers)))

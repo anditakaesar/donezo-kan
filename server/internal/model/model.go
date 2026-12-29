@@ -70,6 +70,7 @@ const (
 	EventListRebalanced      BoardEventType = "LIST_REBALANCED"
 	EventListDeleted         BoardEventType = "LIST_DELETED"
 	EventCardCreated         BoardEventType = "CARD_CREATED"
+	EventCardDuplicated      BoardEventType = "CARD_DUPLICATED"
 	EventCardMoved           BoardEventType = "CARD_MOVED"
 	EventCardUpdated         BoardEventType = "CARD_UPDATED"
 	EventCardDeleted         BoardEventType = "CARD_DELETED"
@@ -130,6 +131,7 @@ type UserPreferences struct {
 	SubscribeToOwnCards     bool      `json:"subscribeToOwnCards"`
 	SubscribeWhenCommenting bool      `json:"subscribeWhenCommenting"`
 	Locale                  string    `json:"locale"`
+	ProjectsSortMode        string    `json:"projectsSortMode"`
 	UpdatedAt               time.Time `json:"updatedAt"`
 }
 
@@ -435,6 +437,7 @@ type CardActivityAction string
 
 const (
 	ActivityCardCreated         CardActivityAction = "CARD_CREATED"
+	ActivityCardDuplicated      CardActivityAction = "CARD_DUPLICATED"
 	ActivityCardMoved           CardActivityAction = "CARD_MOVED"
 	ActivityCardArchived        CardActivityAction = "CARD_ARCHIVED"
 	ActivityCardUnarchived      CardActivityAction = "CARD_UNARCHIVED"

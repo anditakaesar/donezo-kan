@@ -118,6 +118,7 @@ type PreferencesPatch struct {
 	SubscribeToOwnCards     *bool   `json:"subscribeToOwnCards,omitempty"`
 	SubscribeWhenCommenting *bool   `json:"subscribeWhenCommenting,omitempty"`
 	Locale                  *string `json:"locale,omitempty"`
+	ProjectsSortMode        *string `json:"projectsSortMode,omitempty"`
 }
 
 // Service implements authentication, session lifecycle, onboarding, and admin account management.
@@ -779,9 +780,9 @@ func (s *Service) GetUserPreferences(ctx context.Context, userID uuid.UUID) (mod
 		INSERT INTO user_preferences (user_id)
 		VALUES ($1)
 		ON CONFLICT (user_id) DO UPDATE SET user_id = EXCLUDED.user_id
-		RETURNING user_id, subscribe_to_own_cards, subscribe_when_commenting, locale, updated_at
+		RETURNING user_id, subscribe_to_own_cards, subscribe_when_commenting, locale, projects_sort_mode, updated_at
 	`, userID).Scan(
-		&prefs.UserID, &prefs.SubscribeToOwnCards, &prefs.SubscribeWhenCommenting, &prefs.Locale, &prefs.UpdatedAt,
+		&prefs.UserID, &prefs.SubscribeToOwnCards, &prefs.SubscribeWhenCommenting, &prefs.Locale, &prefs.ProjectsSortMode, &prefs.UpdatedAt,
 	)
 	if err != nil {
 		return model.UserPreferences{}, fmt.Errorf("get user preferences: %w", err)
@@ -809,6 +810,15 @@ func (s *Service) UpdateUserPreferences(ctx context.Context, userID uuid.UUID, p
 		}
 		current.Locale = locale
 	}
+	if patch.ProjectsSortMode != nil {
+		mode := strings.TrimSpace(*patch.ProjectsSortMode)
+		switch mode {
+		case "custom", "updated", "name":
+			current.ProjectsSortMode = mode
+		default:
+			return model.UserPreferences{}, errors.New("invalid projectsSortMode")
+		}
+	}
 
 	now := s.now()
 	err = s.pool.QueryRow(ctx, `
@@ -816,11 +826,12 @@ func (s *Service) UpdateUserPreferences(ctx context.Context, userID uuid.UUID, p
 		SET subscribe_to_own_cards = $1,
 		    subscribe_when_commenting = $2,
 		    locale = $3,
-		    updated_at = $4
-		WHERE user_id = $5
-		RETURNING user_id, subscribe_to_own_cards, subscribe_when_commenting, locale, updated_at
-	`, current.SubscribeToOwnCards, current.SubscribeWhenCommenting, current.Locale, now, userID).Scan(
-		&current.UserID, &current.SubscribeToOwnCards, &current.SubscribeWhenCommenting, &current.Locale, &current.UpdatedAt,
+		    projects_sort_mode = $4,
+		    updated_at = $5
+		WHERE user_id = $6
+		RETURNING user_id, subscribe_to_own_cards, subscribe_when_commenting, locale, projects_sort_mode, updated_at
+	`, current.SubscribeToOwnCards, current.SubscribeWhenCommenting, current.Locale, current.ProjectsSortMode, now, userID).Scan(
+		&current.UserID, &current.SubscribeToOwnCards, &current.SubscribeWhenCommenting, &current.Locale, &current.ProjectsSortMode, &current.UpdatedAt,
 	)
 	if err != nil {
 		return model.UserPreferences{}, fmt.Errorf("update user preferences: %w", err)

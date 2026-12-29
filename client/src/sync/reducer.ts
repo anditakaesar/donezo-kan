@@ -255,6 +255,49 @@ export function applyServerEvent(snapshot: BoardSnapshot, event: BoardEvent): Bo
       return next;
     }
 
+    case 'CARD_DUPLICATED': {
+      const card = p.card as CardEntity | undefined;
+      if (!card) {
+        return next;
+      }
+      const dupCardLabels = (p.cardLabels as CardLabelEntity[] | undefined) ?? [];
+      const dupTaskLists = (p.taskLists as TaskListEntity[] | undefined) ?? [];
+      const dupTasks = (p.tasks as TaskEntity[] | undefined) ?? [];
+      const dupGroups = (p.customFieldGroups as CustomFieldGroupEntity[] | undefined) ?? [];
+      const dupFields = (p.customFields as CustomFieldEntity[] | undefined) ?? [];
+
+      let cardLabels = next.cardLabels;
+      for (const cl of dupCardLabels) {
+        cardLabels = upsertCardLabel(cardLabels, cl);
+      }
+      let taskLists = next.taskLists;
+      for (const tl of dupTaskLists) {
+        taskLists = upsertById(taskLists, tl);
+      }
+      let tasks = next.tasks;
+      for (const tk of dupTasks) {
+        tasks = upsertById(tasks, tk);
+      }
+      let customFieldGroups = next.customFieldGroups ?? [];
+      for (const grp of dupGroups) {
+        customFieldGroups = upsertById(customFieldGroups, grp);
+      }
+      let customFields = next.customFields ?? [];
+      for (const cf of dupFields) {
+        customFields = upsertById(customFields, cf);
+      }
+
+      return {
+        ...next,
+        cards: sortCards(upsertById(next.cards, card)),
+        cardLabels,
+        taskLists: sortTaskLists(taskLists),
+        tasks: sortTasks(tasks),
+        customFieldGroups: sortCustomFieldGroups(customFieldGroups),
+        customFields: sortCustomFields(customFields),
+      };
+    }
+
     case 'CARD_DELETED':
     case 'CARD_ARCHIVED': {
       const cardId = p.cardId as string | undefined;
@@ -588,6 +631,7 @@ export function entityKindForOpType(opType: MutableOpType): SyncEntityKind {
     case 'LIST_DELETED':
       return 'list';
     case 'CARD_CREATED':
+    case 'CARD_DUPLICATED':
     case 'CARD_UPDATED':
     case 'CARD_MOVED':
     case 'CARD_DELETED':
@@ -885,6 +929,154 @@ function applyOptimisticOp(state: BoardSnapshot, op: OutboxOp): BoardSnapshot {
         deletedAt: null,
       };
       return { ...state, cards: sortCards(upsertById(state.cards, card)) };
+    }
+
+    case 'CARD_DUPLICATED': {
+      const p = op.payload as OpPayloadMap['CARD_DUPLICATED'];
+      if (!state.lists.some((l) => l.id === p.listId)) {
+        return state;
+      }
+      const card: CardEntity = {
+        id: p.cardId,
+        boardId: op.boardId,
+        listId: p.listId,
+        creatorUserId: op.actorUserId,
+        prevListId: null,
+        title: p.title,
+        description: p.description ?? null,
+        startDate: null,
+        dueDate: null,
+        isDueCompleted: false,
+        position: p.position,
+        listChangedAt: nowIso,
+        placementHlc: op.hlc,
+        placementActorId: actorId,
+        titleHlc: op.hlc,
+        titleActorId: actorId,
+        descriptionHlc: op.hlc,
+        descriptionActorId: actorId,
+        startDateHlc: op.hlc,
+        startDateActorId: actorId,
+        dueDateHlc: op.hlc,
+        dueDateActorId: actorId,
+        archivedAt: null,
+        archivedHlc: op.hlc,
+        archivedActorId: actorId,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        deletedAt: null,
+      };
+
+      const validLabelIds = new Set(state.labels.map((lb) => lb.id));
+      let cardLabels = state.cardLabels;
+      for (const labelId of p.labelIds ?? []) {
+        if (!validLabelIds.has(labelId)) continue;
+        const cl: CardLabelEntity = {
+          boardId: op.boardId,
+          cardId: p.cardId,
+          labelId,
+          updatedHlc: op.hlc,
+          updatedActorId: actorId,
+          createdAt: nowIso,
+          deletedAt: null,
+        };
+        cardLabels = upsertCardLabel(cardLabels, cl);
+      }
+
+      let taskLists = state.taskLists;
+      let tasks = state.tasks;
+      for (const tlIn of p.taskLists ?? []) {
+        const tl: TaskListEntity = {
+          id: tlIn.taskListId,
+          boardId: op.boardId,
+          cardId: p.cardId,
+          name: tlIn.name,
+          position: tlIn.position,
+          placementHlc: op.hlc,
+          placementActorId: actorId,
+          nameHlc: op.hlc,
+          nameActorId: actorId,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          deletedAt: null,
+        };
+        taskLists = upsertById(taskLists, tl);
+        for (const tkIn of tlIn.tasks ?? []) {
+          const tk: TaskEntity = {
+            id: tkIn.taskId,
+            boardId: op.boardId,
+            taskListId: tlIn.taskListId,
+            assigneeUserId: null,
+            linkedCardId: null,
+            name: tkIn.name,
+            isCompleted: false,
+            position: tkIn.position,
+            placementHlc: op.hlc,
+            placementActorId: actorId,
+            nameHlc: op.hlc,
+            nameActorId: actorId,
+            completedHlc: op.hlc,
+            completedActorId: actorId,
+            assigneeHlc: op.hlc,
+            assigneeActorId: actorId,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+            deletedAt: null,
+          };
+          tasks = upsertById(tasks, tk);
+        }
+      }
+
+      let customFieldGroups = state.customFieldGroups ?? [];
+      let customFields = state.customFields ?? [];
+      for (const grpIn of p.customFieldGroups ?? []) {
+        const grp: CustomFieldGroupEntity = {
+          id: grpIn.groupId,
+          boardId: op.boardId,
+          cardId: p.cardId,
+          name: grpIn.name,
+          position: grpIn.position,
+          placementHlc: op.hlc,
+          placementActorId: actorId,
+          nameHlc: op.hlc,
+          nameActorId: actorId,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          deletedAt: null,
+        };
+        customFieldGroups = upsertById(customFieldGroups, grp);
+        for (const fIn of grpIn.fields ?? []) {
+          const cf: CustomFieldEntity = {
+            id: fIn.fieldId,
+            boardId: op.boardId,
+            groupId: grpIn.groupId,
+            name: fIn.name,
+            value: fIn.value,
+            showOnFrontOfCard: fIn.showOnFrontOfCard,
+            position: fIn.position,
+            nameHlc: op.hlc,
+            nameActorId: actorId,
+            valueHlc: op.hlc,
+            valueActorId: actorId,
+            showOnFrontHlc: op.hlc,
+            showOnFrontActorId: actorId,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+            deletedAt: null,
+          };
+          customFields = upsertById(customFields, cf);
+        }
+      }
+
+      return {
+        ...state,
+        cards: sortCards(upsertById(state.cards, card)),
+        cardLabels,
+        taskLists: sortTaskLists(taskLists),
+        tasks: sortTasks(tasks),
+        customFieldGroups: sortCustomFieldGroups(customFieldGroups),
+        customFields: sortCustomFields(customFields),
+      };
     }
 
     case 'CARD_UPDATED': {

@@ -20,6 +20,7 @@ export type BoardEventType =
   | 'LIST_REBALANCED'
   | 'LIST_DELETED'
   | 'CARD_CREATED'
+  | 'CARD_DUPLICATED'
   | 'CARD_MOVED'
   | 'CARD_UPDATED'
   | 'CARD_DELETED'
@@ -77,6 +78,38 @@ export interface OpPayloadMap {
     dueDate?: string | null;
     isDueCompleted?: boolean;
     position: number;
+  };
+  CARD_DUPLICATED: {
+    cardId: string;
+    sourceCardId: string;
+    sourceCardTitle?: string | null;
+    listId: string;
+    title: string;
+    description?: string | null;
+    position: number;
+    labelIds?: string[];
+    taskLists?: Array<{
+      taskListId: string;
+      name: string;
+      position: number;
+      tasks?: Array<{
+        taskId: string;
+        name: string;
+        position: number;
+      }>;
+    }>;
+    customFieldGroups?: Array<{
+      groupId: string;
+      name: string;
+      position: number;
+      fields?: Array<{
+        fieldId: string;
+        name: string;
+        value: string;
+        showOnFrontOfCard: boolean;
+        position: number;
+      }>;
+    }>;
   };
   CARD_UPDATED: {
     cardId: string;

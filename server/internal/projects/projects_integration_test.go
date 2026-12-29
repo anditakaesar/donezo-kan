@@ -435,3 +435,132 @@ func TestConcurrentUpdateProjectPreservesDisjointFields(t *testing.T) {
 		t.Fatalf("lost backgroundColor update: got %v, want %q", list[0].BackgroundColor, nextBG)
 	}
 }
+
+func TestProjectCustomOrderAndPinningPerUser(t *testing.T) {
+	pool, _ := setupProjectsTestDB(t)
+	svc := NewService(pool)
+	ctx := context.Background()
+
+	alice := insertTestUser(t, pool, "order-alice@example.com", "Alice", false)
+	bob := insertTestUser(t, pool, "order-bob@example.com", "Bob", false)
+	charlie := insertTestUser(t, pool, "order-charlie@example.com", "Charlie", false)
+
+	p1, err := svc.CreateProject(ctx, alice, "Project Alpha", nil)
+	if err != nil {
+		t.Fatalf("CreateProject p1: %v", err)
+	}
+	p2, err := svc.CreateProject(ctx, alice, "Project Beta", nil)
+	if err != nil {
+		t.Fatalf("CreateProject p2: %v", err)
+	}
+	p3, err := svc.CreateProject(ctx, alice, "Project Gamma", nil)
+	if err != nil {
+		t.Fatalf("CreateProject p3: %v", err)
+	}
+	// Private project owned by Charlie (Alice has no access).
+	pPrivate, err := svc.CreateProject(ctx, charlie, "Private Project", nil)
+	if err != nil {
+		t.Fatalf("CreateProject pPrivate: %v", err)
+	}
+
+	// Give Bob board-only access to p1 & p2 (no project_members rows!) to verify board-only members can pin/reorder.
+	b1, err := svc.CreateBoard(ctx, alice, p1.ID, "Board 1")
+	if err != nil {
+		t.Fatalf("CreateBoard b1: %v", err)
+	}
+	b2, err := svc.CreateBoard(ctx, alice, p2.ID, "Board 2")
+	if err != nil {
+		t.Fatalf("CreateBoard b2: %v", err)
+	}
+	if _, err := svc.UpsertBoardMember(ctx, alice, b1.ID, &bob, "", model.BoardRoleViewer, true); err != nil {
+		t.Fatalf("UpsertBoardMember b1: %v", err)
+	}
+	if _, err := svc.UpsertBoardMember(ctx, alice, b2.ID, &bob, "", model.BoardRoleEditor, true); err != nil {
+		t.Fatalf("UpsertBoardMember b2: %v", err)
+	}
+
+	// Reject duplicate or nil UUIDs on ReorderProjects.
+	if _, err := svc.ReorderProjects(ctx, alice, []uuid.UUID{p1.ID, p1.ID}); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("expected ErrInvalidInput for duplicate projectIds, got %v", err)
+	}
+	if _, err := svc.ReorderProjects(ctx, alice, []uuid.UUID{uuid.Nil}); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("expected ErrInvalidInput for nil projectId, got %v", err)
+	}
+
+	// Alice reorders [p3, p1, p2] while including unauthorized pPrivate (safely ignored).
+	persisted, err := svc.ReorderProjects(ctx, alice, []uuid.UUID{p3.ID, pPrivate.ID, p1.ID, p2.ID})
+	if err != nil {
+		t.Fatalf("Alice ReorderProjects: %v", err)
+	}
+	if len(persisted) != 3 || persisted[0] != p3.ID || persisted[1] != p1.ID || persisted[2] != p2.ID {
+		t.Fatalf("unexpected persisted order: %+v", persisted)
+	}
+
+	// Alice cannot pin Charlie's private project.
+	if _, err := svc.SetProjectPinned(ctx, alice, pPrivate.ID, true); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("expected ErrForbidden pinning private project, got %v", err)
+	}
+
+	// Alice pins p2 -> p2 moves to top while preserving customOrder for all three.
+	if pinned, err := svc.SetProjectPinned(ctx, alice, p2.ID, true); err != nil || !pinned {
+		t.Fatalf("Alice SetProjectPinned(p2, true): pinned=%v err=%v", pinned, err)
+	}
+
+	aliceList, err := svc.ListProjects(ctx, alice)
+	if err != nil || len(aliceList) != 3 {
+		t.Fatalf("Alice ListProjects: len=%d err=%v", len(aliceList), err)
+	}
+	if aliceList[0].ID != p2.ID || !aliceList[0].IsPinned {
+		t.Fatalf("expected pinned p2 first, got %+v", aliceList[0])
+	}
+	if aliceList[1].ID != p3.ID || aliceList[2].ID != p1.ID {
+		t.Fatalf("expected [p2(pinned), p3, p1], got [%s, %s, %s]", aliceList[0].ID, aliceList[1].ID, aliceList[2].ID)
+	}
+	if aliceList[0].CustomOrder == nil || *aliceList[0].CustomOrder != 2 ||
+		aliceList[1].CustomOrder == nil || *aliceList[1].CustomOrder != 0 ||
+		aliceList[2].CustomOrder == nil || *aliceList[2].CustomOrder != 1 {
+		t.Fatalf("expected preserved customOrder values, got %v, %v, %v",
+			aliceList[0].CustomOrder, aliceList[1].CustomOrder, aliceList[2].CustomOrder)
+	}
+
+	// Newly created project p4 has customOrder=nil so it surfaces at top of unpinned projects (after pinned p2).
+	p4, err := svc.CreateProject(ctx, alice, "Project Delta", nil)
+	if err != nil {
+		t.Fatalf("CreateProject p4: %v", err)
+	}
+	aliceList2, err := svc.ListProjects(ctx, alice)
+	if err != nil || len(aliceList2) != 4 {
+		t.Fatalf("Alice ListProjects after p4: len=%d err=%v", len(aliceList2), err)
+	}
+	if aliceList2[0].ID != p2.ID || aliceList2[1].ID != p4.ID || aliceList2[1].CustomOrder != nil {
+		t.Fatalf("expected [p2(pinned), p4(nil order), p3, p1], got %+v", aliceList2)
+	}
+
+	// Board-only member Bob can independently pin p1 and reorder [p1, p2] without affecting Alice.
+	if pinned, err := svc.SetProjectPinned(ctx, bob, p1.ID, true); err != nil || !pinned {
+		t.Fatalf("Bob SetProjectPinned(p1, true): pinned=%v err=%v", pinned, err)
+	}
+	if _, err := svc.ReorderProjects(ctx, bob, []uuid.UUID{p1.ID, p2.ID}); err != nil {
+		t.Fatalf("Bob ReorderProjects: %v", err)
+	}
+	bobList, err := svc.ListProjects(ctx, bob)
+	if err != nil || len(bobList) != 2 {
+		t.Fatalf("Bob ListProjects: len=%d err=%v", len(bobList), err)
+	}
+	if bobList[0].ID != p1.ID || !bobList[0].IsPinned || bobList[1].ID != p2.ID || bobList[1].IsPinned {
+		t.Fatalf("unexpected Bob project list: %+v", bobList)
+	}
+
+	// Alice unpins p2 -> p2 returns to its saved position after p4, p3, p1.
+	if pinned, err := svc.SetProjectPinned(ctx, alice, p2.ID, false); err != nil || pinned {
+		t.Fatalf("Alice SetProjectPinned(p2, false): pinned=%v err=%v", pinned, err)
+	}
+	aliceList3, err := svc.ListProjects(ctx, alice)
+	if err != nil || len(aliceList3) != 4 {
+		t.Fatalf("Alice ListProjects after unpin: len=%d err=%v", len(aliceList3), err)
+	}
+	if aliceList3[0].ID != p4.ID || aliceList3[1].ID != p3.ID || aliceList3[2].ID != p1.ID || aliceList3[3].ID != p2.ID {
+		t.Fatalf("expected [p4, p3, p1, p2] after unpin, got [%s, %s, %s, %s]",
+			aliceList3[0].ID, aliceList3[1].ID, aliceList3[2].ID, aliceList3[3].ID)
+	}
+}

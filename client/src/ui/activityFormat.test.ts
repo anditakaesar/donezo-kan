@@ -201,6 +201,18 @@ describe('formatCardActivity', () => {
     ).toBe('created this card');
 
     expect(
+      activitySegmentsToText(
+        formatCardActivity(
+          makeActivity('CARD_DUPLICATED', { sourceCardTitle: 'Sprint Plan', listTitle: 'In Progress' }),
+        ).segments,
+      ),
+    ).toBe('duplicated this card from Sprint Plan in In Progress');
+
+    expect(
+      activitySegmentsToText(formatCardActivity(makeActivity('CARD_DUPLICATED', {})).segments),
+    ).toBe('duplicated this card');
+
+    expect(
       activitySegmentsToText(formatCardActivity(makeActivity('CARD_MOVED', {})).segments),
     ).toBe('moved this card from another list to another list');
 

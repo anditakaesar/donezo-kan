@@ -44,6 +44,7 @@ import { useBoardSync } from '../../sync/useBoardSync';
 import type { BoardSummary, ProjectSummary, User } from '../../types/auth';
 import type { CardEntity, ListEntity } from '../../types/board';
 import { LIST_COLOR_PRESETS, getDueStatus, getProjectCanvasStyle } from '../../ui/presets';
+import { buildDuplicateCardPayload } from '../../ui/duplicateCard';
 import {
   buildBoardUrl,
   navigate,
@@ -564,6 +565,16 @@ export function BoardWorkspacePage({
       title,
       position: positionAtBottom(listCards[listCards.length - 1]?.position),
     });
+  }
+
+  async function handleDuplicateCard(sourceCardId: string, opts?: { openAfter?: boolean }) {
+    if (!visibleBoard || !canWrite) return;
+    const payload = buildDuplicateCardPayload(visibleBoard, sourceCardId);
+    if (!payload) return;
+    await boardSync.enqueueOp('CARD_DUPLICATED', payload);
+    if (opts?.openAfter) {
+      openCard(payload.cardId);
+    }
   }
 
   // --- @dnd-kit Handlers (Indicator on onDragOver, Single Op on onDragEnd) ---
@@ -1367,6 +1378,7 @@ export function BoardWorkspacePage({
                   fullWidthMobile
                   onOpenCard={openCard}
                   onCreateCard={handleCreateCard}
+                  onDuplicateCard={(cardId) => handleDuplicateCard(cardId)}
                   onRenameList={(listId, title) =>
                     boardSync.enqueueOp('LIST_UPDATED', { listId, title }).then(() => undefined)
                   }
@@ -1409,6 +1421,7 @@ export function BoardWorkspacePage({
                   }
                   onOpenCard={openCard}
                   onCreateCard={handleCreateCard}
+                  onDuplicateCard={(cardId) => handleDuplicateCard(cardId)}
                   onRenameList={(listId, title) =>
                     boardSync.enqueueOp('LIST_UPDATED', { listId, title }).then(() => undefined)
                   }
@@ -1653,6 +1666,9 @@ export function BoardWorkspacePage({
           isOnline={!isOffline}
           onClose={closeCard}
           onSelectCard={(nextId) => openCard(nextId)}
+          onDuplicateCard={
+            canWrite ? (cardId) => handleDuplicateCard(cardId, { openAfter: true }) : undefined
+          }
           onOpenBaseGroupsModal={canWrite ? () => setBaseGroupsModalOpen(true) : undefined}
           enqueueOp={boardSync.enqueueOp}
         />

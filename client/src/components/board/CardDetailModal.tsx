@@ -33,6 +33,7 @@ import {
   Calendar,
   Check,
   CheckSquare,
+  Copy,
   Download,
   ExternalLink,
   GripVertical,
@@ -647,6 +648,7 @@ export function CardDetailModal({
   isOnline,
   onClose,
   onSelectCard,
+  onDuplicateCard,
   onOpenBaseGroupsModal,
   enqueueOp,
 }: {
@@ -656,6 +658,7 @@ export function CardDetailModal({
   isOnline: boolean;
   onClose: () => void;
   onSelectCard: (nextCardId: string) => void;
+  onDuplicateCard?: (sourceCardId: string) => Promise<void>;
   onOpenBaseGroupsModal?: () => void;
   enqueueOp: EnqueueFn;
 }) {
@@ -667,6 +670,7 @@ export function CardDetailModal({
   // Title editing
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState(card?.title ?? '');
+  const [duplicatingCard, setDuplicatingCard] = useState(false);
 
   // Markdown Description editing & inline image uploads
   const [editingDesc, setEditingDesc] = useState(false);
@@ -1271,6 +1275,16 @@ export function CardDetailModal({
     if (!card || !canWrite) return;
     await enqueueOp('CARD_ARCHIVED', { cardId: card.id });
     onClose();
+  }
+
+  async function handleDuplicateCurrentCard() {
+    if (!card || !canWrite || !onDuplicateCard || duplicatingCard) return;
+    setDuplicatingCard(true);
+    try {
+      await onDuplicateCard(card.id);
+    } finally {
+      setDuplicatingCard(false);
+    }
   }
 
   async function handleAddTaskList(e: FormEvent) {
@@ -2826,6 +2840,18 @@ export function CardDetailModal({
                         </>
                       )}
                     </button>
+
+                    {onDuplicateCard && (
+                      <button
+                        type="button"
+                        disabled={duplicatingCard}
+                        onClick={() => void handleDuplicateCurrentCard()}
+                        className="w-full h-9 flex items-center gap-2 border border-border-light bg-surface-subtle hover:bg-surface-hover px-3 text-xs font-medium text-text-primary disabled:opacity-60 cursor-pointer shadow-block-xs"
+                      >
+                        <Copy className="h-3.5 w-3.5 text-text-secondary shrink-0" />
+                        {duplicatingCard ? 'Duplicating...' : 'Duplicate'}
+                      </button>
+                    )}
 
                     <button
                       type="button"

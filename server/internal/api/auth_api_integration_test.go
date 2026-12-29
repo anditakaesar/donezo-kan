@@ -391,4 +391,39 @@ func TestAccountSelfServiceHTTPEndpoints(t *testing.T) {
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("device4 GET /api/me after revoke-others status = %d, want 401", resp.StatusCode)
 	}
+
+	// 6. Verify projectsSortMode defaults to "custom", updates to valid modes, and rejects invalid values.
+	resp = doJSON(device1, http.MethodGet, "/api/me", nil, "")
+	var meBody struct {
+		Preferences struct {
+			ProjectsSortMode string `json:"projectsSortMode"`
+		} `json:"preferences"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&meBody)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || meBody.Preferences.ProjectsSortMode != "custom" {
+		t.Fatalf("GET /api/me default projectsSortMode = (%d, %q), want (200, custom)", resp.StatusCode, meBody.Preferences.ProjectsSortMode)
+	}
+
+	resp = doJSON(device1, http.MethodPatch, "/api/me/preferences", map[string]string{
+		"projectsSortMode": "name",
+	}, "")
+	var prefBody struct {
+		Preferences struct {
+			ProjectsSortMode string `json:"projectsSortMode"`
+		} `json:"preferences"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&prefBody)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || prefBody.Preferences.ProjectsSortMode != "name" {
+		t.Fatalf("PATCH /api/me/preferences projectsSortMode = (%d, %q), want (200, name)", resp.StatusCode, prefBody.Preferences.ProjectsSortMode)
+	}
+
+	resp = doJSON(device1, http.MethodPatch, "/api/me/preferences", map[string]string{
+		"projectsSortMode": "invalid_sort",
+	}, "")
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("PATCH /api/me/preferences invalid projectsSortMode status = %d, want 400", resp.StatusCode)
+	}
 }

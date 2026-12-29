@@ -38,6 +38,7 @@ export function KanbanColumn({
   fullWidthMobile = false,
   onOpenCard,
   onCreateCard,
+  onDuplicateCard,
   onRenameList,
   onChangeListColor,
   onDeleteList,
@@ -50,6 +51,7 @@ export function KanbanColumn({
   fullWidthMobile?: boolean;
   onOpenCard: (cardId: string) => void;
   onCreateCard: (listId: string, title: string) => Promise<void>;
+  onDuplicateCard?: (cardId: string) => Promise<void>;
   onRenameList: (listId: string, title: string) => Promise<void>;
   onChangeListColor: (listId: string, color: string | null) => Promise<void>;
   onDeleteList: (listId: string) => Promise<void>;
@@ -291,7 +293,13 @@ export function KanbanColumn({
             return (
               <Fragment key={card.id}>
                 {dropIndicatorIndex === idx && <DropInsertionBar />}
-                <KanbanCard card={card} meta={meta} canWrite={canWrite} onOpen={onOpenCard} />
+                <KanbanCard
+                  card={card}
+                  meta={meta}
+                  canWrite={canWrite}
+                  onOpen={onOpenCard}
+                  onDuplicate={onDuplicateCard}
+                />
               </Fragment>
             );
           })}

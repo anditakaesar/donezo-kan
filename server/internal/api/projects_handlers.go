@@ -109,6 +109,47 @@ func (h *projectHandlers) handleDeleteProject(w http.ResponseWriter, r *http.Req
 	WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
+func (h *projectHandlers) handleReorderProjects(w http.ResponseWriter, r *http.Request) {
+	principal, _ := auth.PrincipalFromContext(r.Context())
+	var req struct {
+		ProjectIDs []uuid.UUID `json:"projectIds"`
+	}
+	if !DecodeJSON(w, r, &req) {
+		return
+	}
+
+	persisted, err := h.svc.ReorderProjects(r.Context(), principal.User.ID, req.ProjectIDs)
+	if err != nil {
+		h.writeProjectError(w, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"projectIds": persisted})
+}
+
+func (h *projectHandlers) handleSetProjectPinned(w http.ResponseWriter, r *http.Request) {
+	principal, _ := auth.PrincipalFromContext(r.Context())
+	projectID, ok := parsePathUUID(w, r, "projectId")
+	if !ok {
+		return
+	}
+	var req struct {
+		IsPinned bool `json:"isPinned"`
+	}
+	if !DecodeJSON(w, r, &req) {
+		return
+	}
+
+	pinned, err := h.svc.SetProjectPinned(r.Context(), principal.User.ID, projectID, req.IsPinned)
+	if err != nil {
+		h.writeProjectError(w, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{
+		"projectId": projectID,
+		"isPinned":  pinned,
+	})
+}
+
 func (h *projectHandlers) handleListProjectMembers(w http.ResponseWriter, r *http.Request) {
 	principal, _ := auth.PrincipalFromContext(r.Context())
 	projectID, ok := parsePathUUID(w, r, "projectId")

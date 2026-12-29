@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -124,6 +125,472 @@ func handleCardCreated(ctx context.Context, tx pgx.Tx, oc opContext, raw json.Ra
 			"listId":    p.ListID,
 			"listTitle": listTitle,
 		},
+	}}
+
+	return opOutcome{won: true, events: events, activities: activities, rebalanced: rebalanced}, nil
+}
+
+const (
+	maxDuplicateLabels            = 50
+	maxDuplicateTaskLists         = 50
+	maxDuplicateTotalTasks        = 200
+	maxDuplicateCustomFieldGroups = 50
+)
+
+func handleCardDuplicated(ctx context.Context, tx pgx.Tx, oc opContext, raw json.RawMessage) (opOutcome, error) {
+	var p struct {
+		CardID          uuid.UUID   `json:"cardId"`
+		SourceCardID    uuid.UUID   `json:"sourceCardId"`
+		SourceCardTitle *string     `json:"sourceCardTitle"`
+		ListID          uuid.UUID   `json:"listId"`
+		Title           string      `json:"title"`
+		Description     *string     `json:"description"`
+		Position        float64     `json:"position"`
+		LabelIDs        []uuid.UUID `json:"labelIds"`
+		TaskLists       []struct {
+			TaskListID uuid.UUID `json:"taskListId"`
+			Name       string    `json:"name"`
+			Position   float64   `json:"position"`
+			Tasks      []struct {
+				TaskID   uuid.UUID `json:"taskId"`
+				Name     string    `json:"name"`
+				Position float64   `json:"position"`
+			} `json:"tasks"`
+		} `json:"taskLists"`
+		CustomFieldGroups []struct {
+			GroupID  uuid.UUID `json:"groupId"`
+			Name     string    `json:"name"`
+			Position float64   `json:"position"`
+			Fields   []struct {
+				FieldID           uuid.UUID `json:"fieldId"`
+				Name              string    `json:"name"`
+				Value             string    `json:"value"`
+				ShowOnFrontOfCard bool      `json:"showOnFrontOfCard"`
+				Position          float64   `json:"position"`
+			} `json:"fields"`
+		} `json:"customFieldGroups"`
+	}
+	if err := decodeStrictPayload(raw, &p); err != nil {
+		return opOutcome{}, err
+	}
+	if p.CardID == uuid.Nil || p.SourceCardID == uuid.Nil || p.ListID == uuid.Nil {
+		return opOutcome{}, fmt.Errorf("%w: cardId, sourceCardId, and listId are required", ErrInvalidPayload)
+	}
+	if p.CardID == p.SourceCardID {
+		return opOutcome{}, fmt.Errorf("%w: cardId must differ from sourceCardId", ErrInvalidPayload)
+	}
+	title, err := validateTitle(p.Title)
+	if err != nil {
+		return opOutcome{}, err
+	}
+	desc, err := validateDescription(p.Description)
+	if err != nil {
+		return opOutcome{}, err
+	}
+	if !IsValidPosition(p.Position) {
+		return opOutcome{}, fmt.Errorf("%w: invalid position", ErrInvalidPayload)
+	}
+	if len(p.LabelIDs) > maxDuplicateLabels {
+		return opOutcome{}, fmt.Errorf("%w: duplicate card cannot exceed %d labels", ErrInvalidPayload, maxDuplicateLabels)
+	}
+	if len(p.TaskLists) > maxDuplicateTaskLists {
+		return opOutcome{}, fmt.Errorf("%w: duplicate card cannot exceed %d task lists", ErrInvalidPayload, maxDuplicateTaskLists)
+	}
+	if len(p.CustomFieldGroups) > maxDuplicateCustomFieldGroups {
+		return opOutcome{}, fmt.Errorf("%w: duplicate card cannot exceed %d custom field groups", ErrInvalidPayload, maxDuplicateCustomFieldGroups)
+	}
+
+	// Deduplicate label IDs while preserving client order.
+	dedupLabelIDs := make([]uuid.UUID, 0, len(p.LabelIDs))
+	seenLabels := make(map[uuid.UUID]struct{}, len(p.LabelIDs))
+	for _, lid := range p.LabelIDs {
+		if lid == uuid.Nil {
+			return opOutcome{}, fmt.Errorf("%w: invalid nil labelId", ErrInvalidPayload)
+		}
+		if _, dup := seenLabels[lid]; dup {
+			continue
+		}
+		seenLabels[lid] = struct{}{}
+		dedupLabelIDs = append(dedupLabelIDs, lid)
+	}
+
+	// Validate all checklists & tasks before mutating.
+	type seedTask struct {
+		id       uuid.UUID
+		name     string
+		position float64
+	}
+	type seedTaskList struct {
+		id       uuid.UUID
+		name     string
+		position float64
+		tasks    []seedTask
+	}
+	seenTaskListIDs := make(map[uuid.UUID]struct{}, len(p.TaskLists))
+	seenTaskIDs := make(map[uuid.UUID]struct{})
+	seedTaskLists := make([]seedTaskList, 0, len(p.TaskLists))
+	totalTasks := 0
+	for _, tl := range p.TaskLists {
+		if tl.TaskListID == uuid.Nil {
+			return opOutcome{}, fmt.Errorf("%w: taskListId is required", ErrInvalidPayload)
+		}
+		if _, dup := seenTaskListIDs[tl.TaskListID]; dup {
+			return opOutcome{}, fmt.Errorf("%w: duplicate taskListId", ErrInvalidPayload)
+		}
+		seenTaskListIDs[tl.TaskListID] = struct{}{}
+		tlName, err := validateTitle(tl.Name)
+		if err != nil {
+			return opOutcome{}, err
+		}
+		if !IsValidPosition(tl.Position) {
+			return opOutcome{}, fmt.Errorf("%w: invalid taskList position", ErrInvalidPayload)
+		}
+		totalTasks += len(tl.Tasks)
+		if totalTasks > maxDuplicateTotalTasks {
+			return opOutcome{}, fmt.Errorf("%w: duplicate card cannot exceed %d tasks", ErrInvalidPayload, maxDuplicateTotalTasks)
+		}
+		tasks := make([]seedTask, 0, len(tl.Tasks))
+		for _, tk := range tl.Tasks {
+			if tk.TaskID == uuid.Nil {
+				return opOutcome{}, fmt.Errorf("%w: taskId is required", ErrInvalidPayload)
+			}
+			if _, dup := seenTaskIDs[tk.TaskID]; dup {
+				return opOutcome{}, fmt.Errorf("%w: duplicate taskId", ErrInvalidPayload)
+			}
+			seenTaskIDs[tk.TaskID] = struct{}{}
+			tkName, err := validateTitle(tk.Name)
+			if err != nil {
+				return opOutcome{}, err
+			}
+			if !IsValidPosition(tk.Position) {
+				return opOutcome{}, fmt.Errorf("%w: invalid task position", ErrInvalidPayload)
+			}
+			tasks = append(tasks, seedTask{id: tk.TaskID, name: tkName, position: tk.Position})
+		}
+		seedTaskLists = append(seedTaskLists, seedTaskList{
+			id:       tl.TaskListID,
+			name:     tlName,
+			position: tl.Position,
+			tasks:    tasks,
+		})
+	}
+
+	// Validate all custom field groups & fields before mutating.
+	type seedCustomField struct {
+		id          uuid.UUID
+		name        string
+		value       string
+		showOnFront bool
+		position    float64
+	}
+	type seedCustomFieldGroup struct {
+		id       uuid.UUID
+		name     string
+		position float64
+		fields   []seedCustomField
+	}
+	seenGroupIDs := make(map[uuid.UUID]struct{}, len(p.CustomFieldGroups))
+	seenFieldIDs := make(map[uuid.UUID]struct{})
+	seedGroups := make([]seedCustomFieldGroup, 0, len(p.CustomFieldGroups))
+	for _, grp := range p.CustomFieldGroups {
+		if grp.GroupID == uuid.Nil {
+			return opOutcome{}, fmt.Errorf("%w: groupId is required", ErrInvalidPayload)
+		}
+		if _, dup := seenGroupIDs[grp.GroupID]; dup {
+			return opOutcome{}, fmt.Errorf("%w: duplicate groupId", ErrInvalidPayload)
+		}
+		seenGroupIDs[grp.GroupID] = struct{}{}
+		gName, err := validateCustomFieldName(grp.Name)
+		if err != nil {
+			return opOutcome{}, err
+		}
+		if !IsValidPosition(grp.Position) {
+			return opOutcome{}, fmt.Errorf("%w: invalid custom field group position", ErrInvalidPayload)
+		}
+		if len(grp.Fields) > MaxCustomFieldsPerGroup {
+			return opOutcome{}, fmt.Errorf("%w: group cannot exceed %d fields", ErrInvalidPayload, MaxCustomFieldsPerGroup)
+		}
+		fields := make([]seedCustomField, 0, len(grp.Fields))
+		for _, f := range grp.Fields {
+			if f.FieldID == uuid.Nil {
+				return opOutcome{}, fmt.Errorf("%w: fieldId is required", ErrInvalidPayload)
+			}
+			if _, dup := seenFieldIDs[f.FieldID]; dup {
+				return opOutcome{}, fmt.Errorf("%w: duplicate fieldId", ErrInvalidPayload)
+			}
+			seenFieldIDs[f.FieldID] = struct{}{}
+			fName, err := validateCustomFieldName(f.Name)
+			if err != nil {
+				return opOutcome{}, err
+			}
+			fVal, err := validateCustomFieldValue(f.Value)
+			if err != nil {
+				return opOutcome{}, err
+			}
+			if !IsValidPosition(f.Position) {
+				return opOutcome{}, fmt.Errorf("%w: invalid custom field position", ErrInvalidPayload)
+			}
+			fields = append(fields, seedCustomField{
+				id:          f.FieldID,
+				name:        fName,
+				value:       fVal,
+				showOnFront: f.ShowOnFrontOfCard,
+				position:    f.Position,
+			})
+		}
+		seedGroups = append(seedGroups, seedCustomFieldGroup{
+			id:       grp.GroupID,
+			name:     gName,
+			position: grp.Position,
+			fields:   fields,
+		})
+	}
+
+	// Share-lock target list to guarantee it exists on this board, is active, and is not the archive list.
+	parentActive, err := ensureListActiveShareLock(ctx, tx, oc.boardID, p.ListID)
+	if err != nil {
+		return opOutcome{}, err
+	}
+	if !parentActive {
+		return opOutcome{won: false, reason: ReasonParentDeleted}, nil
+	}
+
+	if existing, exists, err := scanCardForUpdate(ctx, tx, oc.boardID, p.CardID); err != nil {
+		return opOutcome{}, err
+	} else if exists {
+		reason := ReasonLWWStale
+		if existing.DeletedAt != nil {
+			reason = ReasonEntityDeleted
+		} else if existing.ArchivedAt != nil {
+			reason = ReasonEntityArchived
+		}
+		return opOutcome{won: false, reason: reason, currentEntity: existing}, nil
+	}
+
+	// 1. Insert the duplicated card (minimal content: no dates, no assignees, no comments).
+	var card model.Card
+	err = tx.QueryRow(ctx, `
+		INSERT INTO cards (
+			id, board_id, list_id, creator_user_id, title, description,
+			start_date, due_date, is_due_completed, position, list_changed_at,
+			placement_hlc, placement_actor_id,
+			title_hlc, title_actor_id,
+			description_hlc, description_actor_id,
+			start_date_hlc, start_date_actor_id,
+			due_date_hlc, due_date_actor_id,
+			archived_hlc, archived_actor_id,
+			created_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, $6, NULL, NULL, false, $7, $8, $9, $10, $9, $10, $9, $10, $9, $10, $9, $10, $9, $10, $8, $8)
+		RETURNING id, board_id, list_id, creator_user_id, prev_list_id,
+		          title, description, start_date, due_date, is_due_completed, position, list_changed_at,
+		          archived_at, created_at, updated_at, deleted_at
+	`, p.CardID, oc.boardID, p.ListID, oc.callerUserID, title, desc, p.Position, oc.now, oc.packedHLC, oc.actorID).Scan(
+		&card.ID, &card.BoardID, &card.ListID, &card.CreatorUserID, &card.PrevListID,
+		&card.Title, &card.Description, &card.StartDate, &card.DueDate, &card.IsDueCompleted, &card.Position, &card.ListChangedAt,
+		&card.ArchivedAt, &card.CreatedAt, &card.UpdatedAt, &card.DeletedAt,
+	)
+	if err != nil {
+		return opOutcome{}, fmt.Errorf("insert duplicated card: %w", err)
+	}
+	card.PlacementHLC, card.PlacementActorID = oc.hlcWire, oc.actorID
+	card.TitleHLC, card.TitleActorID = oc.hlcWire, oc.actorID
+	card.DescriptionHLC, card.DescriptionActorID = oc.hlcWire, oc.actorID
+	card.StartDateHLC, card.StartDateActorID = oc.hlcWire, oc.actorID
+	card.DueDateHLC, card.DueDateActorID = oc.hlcWire, oc.actorID
+	card.ArchivedHLC, card.ArchivedActorID = oc.hlcWire, oc.actorID
+
+	// 2. Attach only labels that still exist and are active on this board (offline-safe).
+	createdCardLabels := make([]model.CardLabel, 0, len(dedupLabelIDs))
+	if len(dedupLabelIDs) > 0 {
+		rows, err := tx.Query(ctx, `
+			SELECT id
+			FROM labels
+			WHERE board_id = $1 AND id = ANY($2) AND deleted_at IS NULL
+			FOR SHARE
+		`, oc.boardID, dedupLabelIDs)
+		if err != nil {
+			return opOutcome{}, fmt.Errorf("lock duplicate labels: %w", err)
+		}
+		activeLabels := make(map[uuid.UUID]struct{}, len(dedupLabelIDs))
+		for rows.Next() {
+			var lid uuid.UUID
+			if err := rows.Scan(&lid); err != nil {
+				rows.Close()
+				return opOutcome{}, fmt.Errorf("scan duplicate label: %w", err)
+			}
+			activeLabels[lid] = struct{}{}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return opOutcome{}, err
+		}
+		rows.Close()
+
+		for _, lid := range dedupLabelIDs {
+			if _, ok := activeLabels[lid]; !ok {
+				continue
+			}
+			var cl model.CardLabel
+			if err := tx.QueryRow(ctx, `
+				INSERT INTO card_labels (board_id, card_id, label_id, updated_hlc, updated_actor_id, created_at, deleted_at)
+				VALUES ($1, $2, $3, $4, $5, $6, NULL)
+				RETURNING board_id, card_id, label_id, created_at, deleted_at
+			`, oc.boardID, card.ID, lid, oc.packedHLC, oc.actorID, oc.now).Scan(
+				&cl.BoardID, &cl.CardID, &cl.LabelID, &cl.CreatedAt, &cl.DeletedAt,
+			); err != nil {
+				return opOutcome{}, fmt.Errorf("insert duplicated card_label: %w", err)
+			}
+			cl.UpdatedHLC, cl.UpdatedActorID = oc.hlcWire, oc.actorID
+			createdCardLabels = append(createdCardLabels, cl)
+		}
+	}
+
+	// 3. Insert duplicated checklists and tasks (all tasks reset to unchecked, no assignees, no linked cards).
+	createdTaskLists := make([]model.TaskList, 0, len(seedTaskLists))
+	createdTasks := make([]model.Task, 0, totalTasks)
+	for _, stl := range seedTaskLists {
+		var tl model.TaskList
+		if err := tx.QueryRow(ctx, `
+			INSERT INTO task_lists (
+				id, board_id, card_id, name, position,
+				placement_hlc, placement_actor_id,
+				name_hlc, name_actor_id,
+				created_at, updated_at
+			) VALUES ($1, $2, $3, $4, $5, $6, $7, $6, $7, $8, $8)
+			RETURNING id, board_id, card_id, name, position, created_at, updated_at, deleted_at
+		`, stl.id, oc.boardID, card.ID, stl.name, stl.position, oc.packedHLC, oc.actorID, oc.now).Scan(
+			&tl.ID, &tl.BoardID, &tl.CardID, &tl.Name, &tl.Position, &tl.CreatedAt, &tl.UpdatedAt, &tl.DeletedAt,
+		); err != nil {
+			return opOutcome{}, fmt.Errorf("insert duplicated task_list: %w", err)
+		}
+		tl.PlacementHLC, tl.PlacementActorID = oc.hlcWire, oc.actorID
+		tl.NameHLC, tl.NameActorID = oc.hlcWire, oc.actorID
+		createdTaskLists = append(createdTaskLists, tl)
+
+		for _, stk := range stl.tasks {
+			var tk model.Task
+			if err := tx.QueryRow(ctx, `
+				INSERT INTO tasks (
+					id, board_id, task_list_id, assignee_user_id, linked_card_id,
+					name, is_completed, position,
+					placement_hlc, placement_actor_id,
+					name_hlc, name_actor_id,
+					completed_hlc, completed_actor_id,
+					assignee_hlc, assignee_actor_id,
+					created_at, updated_at
+				) VALUES ($1, $2, $3, NULL, NULL, $4, false, $5, $6, $7, $6, $7, $6, $7, $6, $7, $8, $8)
+				RETURNING id, board_id, task_list_id, assignee_user_id, linked_card_id,
+				          name, is_completed, position, created_at, updated_at, deleted_at
+			`, stk.id, oc.boardID, tl.ID, stk.name, stk.position, oc.packedHLC, oc.actorID, oc.now).Scan(
+				&tk.ID, &tk.BoardID, &tk.TaskListID, &tk.AssigneeUserID, &tk.LinkedCardID,
+				&tk.Name, &tk.IsCompleted, &tk.Position, &tk.CreatedAt, &tk.UpdatedAt, &tk.DeletedAt,
+			); err != nil {
+				return opOutcome{}, fmt.Errorf("insert duplicated task: %w", err)
+			}
+			tk.PlacementHLC, tk.PlacementActorID = oc.hlcWire, oc.actorID
+			tk.NameHLC, tk.NameActorID = oc.hlcWire, oc.actorID
+			tk.CompletedHLC, tk.CompletedActorID = oc.hlcWire, oc.actorID
+			tk.AssigneeHLC, tk.AssigneeActorID = oc.hlcWire, oc.actorID
+			createdTasks = append(createdTasks, tk)
+		}
+	}
+
+	// 4. Insert duplicated custom field groups and fields (preserving values & showOnFrontOfCard).
+	createdGroups := make([]model.CustomFieldGroup, 0, len(seedGroups))
+	createdFields := make([]model.CustomField, 0)
+	for _, sgrp := range seedGroups {
+		var grp model.CustomFieldGroup
+		if err := tx.QueryRow(ctx, `
+			INSERT INTO custom_field_groups (
+				id, board_id, card_id, name, position,
+				placement_hlc, placement_actor_id,
+				name_hlc, name_actor_id,
+				created_at, updated_at
+			) VALUES ($1, $2, $3, $4, $5, $6, $7, $6, $7, $8, $8)
+			RETURNING id, board_id, card_id, name, position, created_at, updated_at, deleted_at
+		`, sgrp.id, oc.boardID, card.ID, sgrp.name, sgrp.position, oc.packedHLC, oc.actorID, oc.now).Scan(
+			&grp.ID, &grp.BoardID, &grp.CardID, &grp.Name, &grp.Position, &grp.CreatedAt, &grp.UpdatedAt, &grp.DeletedAt,
+		); err != nil {
+			return opOutcome{}, fmt.Errorf("insert duplicated custom_field_group: %w", err)
+		}
+		grp.PlacementHLC, grp.PlacementActorID = oc.hlcWire, oc.actorID
+		grp.NameHLC, grp.NameActorID = oc.hlcWire, oc.actorID
+		createdGroups = append(createdGroups, grp)
+
+		for _, sf := range sgrp.fields {
+			var cf model.CustomField
+			if err := tx.QueryRow(ctx, `
+				INSERT INTO custom_fields (
+					id, board_id, group_id, name, value, show_on_front, position,
+					name_hlc, name_actor_id,
+					value_hlc, value_actor_id,
+					show_on_front_hlc, show_on_front_actor_id,
+					created_at, updated_at
+				) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $8, $9, $8, $9, $10, $10)
+				RETURNING id, board_id, group_id, name, value, show_on_front, position, created_at, updated_at, deleted_at
+			`, sf.id, oc.boardID, grp.ID, sf.name, sf.value, sf.showOnFront, sf.position, oc.packedHLC, oc.actorID, oc.now).Scan(
+				&cf.ID, &cf.BoardID, &cf.GroupID, &cf.Name, &cf.Value, &cf.ShowOnFrontOfCard, &cf.Position,
+				&cf.CreatedAt, &cf.UpdatedAt, &cf.DeletedAt,
+			); err != nil {
+				return opOutcome{}, fmt.Errorf("insert duplicated custom_field: %w", err)
+			}
+			cf.NameHLC, cf.NameActorID = oc.hlcWire, oc.actorID
+			cf.ValueHLC, cf.ValueActorID = oc.hlcWire, oc.actorID
+			cf.ShowOnFrontHLC, cf.ShowOnFrontActorID = oc.hlcWire, oc.actorID
+			createdFields = append(createdFields, cf)
+		}
+	}
+
+	listTitle, err := lookupListTitleTx(ctx, tx, oc.boardID, p.ListID)
+	if err != nil {
+		return opOutcome{}, err
+	}
+
+	// Best-effort resolve source card title for activity log.
+	sourceTitle := ""
+	var dbSourceTitle string
+	if err := tx.QueryRow(ctx, `
+		SELECT title FROM cards WHERE id = $1 AND board_id = $2
+	`, p.SourceCardID, oc.boardID).Scan(&dbSourceTitle); err == nil {
+		sourceTitle = dbSourceTitle
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return opOutcome{}, fmt.Errorf("lookup source card title: %w", err)
+	} else if p.SourceCardTitle != nil {
+		sourceTitle = strings.TrimSpace(*p.SourceCardTitle)
+	}
+
+	events := []stagedEvent{{
+		Type: model.EventCardDuplicated,
+		Payload: map[string]any{
+			"card":              card,
+			"cardLabels":        createdCardLabels,
+			"taskLists":         createdTaskLists,
+			"tasks":             createdTasks,
+			"customFieldGroups": createdGroups,
+			"customFields":      createdFields,
+		},
+	}}
+
+	rebalancedEvent, rebalanced, err := maybeRebalanceListCards(ctx, tx, oc.boardID, p.ListID)
+	if err != nil {
+		return opOutcome{}, err
+	}
+	if rebalanced {
+		events = append(events, rebalancedEvent)
+	}
+
+	activityPayload := map[string]any{
+		"listId":       p.ListID,
+		"listTitle":    listTitle,
+		"sourceCardId": p.SourceCardID,
+	}
+	if sourceTitle != "" {
+		activityPayload["sourceCardTitle"] = sourceTitle
+	}
+	activities := []stagedActivity{{
+		CardID:  card.ID,
+		Action:  model.ActivityCardDuplicated,
+		Payload: activityPayload,
 	}}
 
 	return opOutcome{won: true, events: events, activities: activities, rebalanced: rebalanced}, nil

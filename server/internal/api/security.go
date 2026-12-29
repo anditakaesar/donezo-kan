@@ -16,9 +16,9 @@ import (
 )
 
 const (
-	DefaultMaxBodyBytes         int64 = 64 * 1024        // 64 KB for standard REST endpoints
-	OpsMaxBodyBytes             int64 = 128 * 1024       // 128 KB for board sync /ops
-	AttachmentMultipartOverhead int64 = 2 * 1024 * 1024  // 2 MiB framing overhead above MaxFileSizeBytes
+	DefaultMaxBodyBytes         int64 = 64 * 1024       // 64 KB for standard REST endpoints
+	OpsMaxBodyBytes             int64 = 512 * 1024      // 512 KB for board sync /ops (supports atomic CARD_DUPLICATED)
+	AttachmentMultipartOverhead int64 = 2 * 1024 * 1024 // 2 MiB framing overhead above MaxFileSizeBytes
 )
 
 type requestIDKey struct{}

@@ -1,6 +1,6 @@
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { AlignLeft, Calendar, Check, Clock, CloudUpload, MessageSquare } from 'lucide-react';
+import { AlignLeft, Calendar, Check, Clock, CloudUpload, Copy, MessageSquare } from 'lucide-react';
 import type { CardEntity, LabelEntity, MemberProfile } from '../../types/board';
 import { formatShortDueDate, getDueStatus, isLightHex } from '../../ui/presets';
 import { Avatar } from '../ui/Primitives';
@@ -177,11 +177,13 @@ export function KanbanCard({
   meta,
   canWrite,
   onOpen,
+  onDuplicate,
 }: {
   card: CardEntity;
   meta: CardDisplayMeta;
   canWrite: boolean;
   onOpen: (cardId: string) => void;
+  onDuplicate?: (cardId: string) => Promise<void>;
 }) {
   const {
     attributes,
@@ -235,10 +237,31 @@ export function KanbanCard({
           onOpen(card.id);
         }
       }}
-      className={`bg-surface-modal p-3 shadow-block-xs border border-border-light hover:border-brand-primary/70 hover:shadow-block-sm transition-shadow select-none ${
+      className={`group relative bg-surface-modal p-3 shadow-block-xs border border-border-light hover:border-brand-primary/70 hover:shadow-block-sm transition-shadow select-none ${
         canWrite ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
       }`}
     >
+      {canWrite && onDuplicate && (
+        <button
+          type="button"
+          aria-label={`Duplicate ${card.title}`}
+          title="Duplicate card"
+          onPointerDown={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            void onDuplicate(card.id);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.stopPropagation();
+            }
+          }}
+          className="absolute top-2 right-2 z-10 h-7 w-7 inline-flex items-center justify-center border border-border-light bg-surface-modal text-text-secondary hover:text-text-primary hover:border-brand-primary opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 transition-opacity cursor-pointer shadow-block-xs"
+        >
+          <Copy className="h-3.5 w-3.5" />
+        </button>
+      )}
       <CardBody card={card} meta={meta} />
     </div>
   );

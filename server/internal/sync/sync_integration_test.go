@@ -1061,3 +1061,179 @@ func TestCardArchiveUnarchiveHiddenListAndListDeleteSafety(t *testing.T) {
 		t.Fatalf("expected 0 archived cards remaining, got %+v err=%v", afterDeletePage, err)
 	}
 }
+
+func TestCardDuplicatedAtomicOfflineFirst(t *testing.T) {
+	pool, _, svc, projSvc := setupSyncTestEnv(t)
+	ctx := context.Background()
+
+	baseNow := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	svc.now = func() time.Time { return baseNow }
+	hlcAt := func(offset int64) string {
+		return hlc.HLC{WallMs: baseNow.UnixMilli() + offset, Counter: 0}.String()
+	}
+
+	owner := createSyncTestUser(t, pool, "dup-owner@example.com", "Owner")
+	viewer := createSyncTestUser(t, pool, "dup-viewer@example.com", "Viewer")
+	proj, err := projSvc.CreateProject(ctx, owner, "Dup Proj", nil)
+	if err != nil {
+		t.Fatalf("CreateProject: %v", err)
+	}
+	board, err := projSvc.CreateBoard(ctx, owner, proj.ID, "Dup Board")
+	if err != nil {
+		t.Fatalf("CreateBoard: %v", err)
+	}
+	if _, err := projSvc.UpsertBoardMember(ctx, owner, board.ID, &viewer, "", model.BoardRoleViewer, true); err != nil {
+		t.Fatalf("UpsertBoardMember viewer: %v", err)
+	}
+
+	cid := uuid.New()
+	listID := uuid.New()
+	deletedListID := uuid.New()
+	srcCardID := uuid.New()
+	nextCardID := uuid.New()
+	activeLabelID := uuid.New()
+	deletedLabelID := uuid.New()
+
+	// Seed active list, deleted list, two cards, and two labels (one later deleted).
+	seedOps := []model.OpRequest{
+		{OpID: uuid.New(), ClientID: cid, Type: model.EventListCreated, HLC: hlcAt(1), Payload: mustRaw(t, map[string]any{"listId": listID, "title": "In Progress", "position": 65536.0})},
+		{OpID: uuid.New(), ClientID: cid, Type: model.EventListCreated, HLC: hlcAt(2), Payload: mustRaw(t, map[string]any{"listId": deletedListID, "title": "Temp", "position": 131072.0})},
+		{OpID: uuid.New(), ClientID: cid, Type: model.EventListDeleted, HLC: hlcAt(3), Payload: mustRaw(t, map[string]any{"listId": deletedListID})},
+		{OpID: uuid.New(), ClientID: cid, Type: model.EventCardCreated, HLC: hlcAt(4), Payload: mustRaw(t, map[string]any{"cardId": srcCardID, "listId": listID, "title": "Release Checklist", "description": "Ship notes", "position": 65536.0})},
+		{OpID: uuid.New(), ClientID: cid, Type: model.EventCardCreated, HLC: hlcAt(5), Payload: mustRaw(t, map[string]any{"cardId": nextCardID, "listId": listID, "title": "Next Card", "position": 65536.00005})},
+		{OpID: uuid.New(), ClientID: cid, Type: model.EventLabelCreated, HLC: hlcAt(6), Payload: mustRaw(t, map[string]any{"labelId": activeLabelID, "name": "Backend", "color": "#2563EB", "position": 65536.0})},
+		{OpID: uuid.New(), ClientID: cid, Type: model.EventLabelCreated, HLC: hlcAt(7), Payload: mustRaw(t, map[string]any{"labelId": deletedLabelID, "name": "Obsolete", "color": "#EF4444", "position": 131072.0})},
+		{OpID: uuid.New(), ClientID: cid, Type: model.EventLabelDeleted, HLC: hlcAt(8), Payload: mustRaw(t, map[string]any{"labelId": deletedLabelID})},
+	}
+	for _, op := range seedOps {
+		r, err := svc.ApplyOp(ctx, board.ID, owner, op)
+		if err != nil || r.Won == nil || !*r.Won {
+			t.Fatalf("seed op %s failed: res=%+v err=%v", op.Type, r, err)
+		}
+	}
+
+	// Viewer cannot duplicate cards.
+	dupCardID := uuid.New()
+	dupTLID := uuid.New()
+	dupTask1ID := uuid.New()
+	dupTask2ID := uuid.New()
+	dupGroupID := uuid.New()
+	dupFieldID := uuid.New()
+	dupOpID := uuid.New()
+
+	dupPayload := mustRaw(t, map[string]any{
+		"cardId":          dupCardID,
+		"sourceCardId":    srcCardID,
+		"sourceCardTitle": "Release Checklist",
+		"listId":          listID,
+		"title":           "Release Checklist (Copy)",
+		"description":     "Ship notes",
+		"position":        65536.000025, // tight gap triggers rebalance transparently!
+		"labelIds":        []uuid.UUID{activeLabelID, deletedLabelID},
+		"taskLists": []map[string]any{{
+			"taskListId": dupTLID,
+			"name":       "QA",
+			"position":   65536.0,
+			"tasks": []map[string]any{
+				{"taskId": dupTask1ID, "name": "Smoke test", "position": 65536.0},
+				{"taskId": dupTask2ID, "name": "Tag release", "position": 131072.0},
+			},
+		}},
+		"customFieldGroups": []map[string]any{{
+			"groupId":  dupGroupID,
+			"name":     "Meta",
+			"position": 65536.0,
+			"fields": []map[string]any{{
+				"fieldId":           dupFieldID,
+				"name":              "Tier",
+				"value":             "P0",
+				"showOnFrontOfCard": true,
+				"position":          65536.0,
+			}},
+		}},
+	})
+
+	if _, err := svc.ApplyOp(ctx, board.ID, viewer, model.OpRequest{
+		OpID: uuid.New(), ClientID: cid, Type: model.EventCardDuplicated, HLC: hlcAt(10), Payload: dupPayload,
+	}); !errors.Is(err, ErrForbiddenBoardWrite) {
+		t.Fatalf("expected ErrForbiddenBoardWrite for viewer CARD_DUPLICATED, got %v", err)
+	}
+
+	// Duplicating into a deleted list loses with PARENT_DELETED.
+	resDelList, err := svc.ApplyOp(ctx, board.ID, owner, model.OpRequest{
+		OpID: uuid.New(), ClientID: cid, Type: model.EventCardDuplicated, HLC: hlcAt(11),
+		Payload: mustRaw(t, map[string]any{
+			"cardId":       uuid.New(),
+			"sourceCardId": srcCardID,
+			"listId":       deletedListID,
+			"title":        "Ghost Copy",
+			"position":     65536.0,
+		}),
+	})
+	if err != nil || resDelList.Won == nil || *resDelList.Won || resDelList.Reason != ReasonParentDeleted {
+		t.Fatalf("expected PARENT_DELETED for deleted list, got %+v err=%v", resDelList, err)
+	}
+
+	// Owner duplicates atomically; tight gap emits CARD_DUPLICATED + LIST_REBALANCED.
+	dupOp := model.OpRequest{
+		OpID:     dupOpID,
+		ClientID: cid,
+		Type:     model.EventCardDuplicated,
+		HLC:      hlcAt(12),
+		Payload:  dupPayload,
+	}
+	res, err := svc.ApplyOp(ctx, board.ID, owner, dupOp)
+	if err != nil || res.Won == nil || !*res.Won {
+		t.Fatalf("CARD_DUPLICATED failed: res=%+v err=%v", res, err)
+	}
+	if len(res.Events) != 2 || res.Events[0].Type != model.EventCardDuplicated || res.Events[1].Type != model.EventListRebalanced {
+		t.Fatalf("expected [CARD_DUPLICATED, LIST_REBALANCED], got %+v", res.Events)
+	}
+
+	// Replay with same opId is idempotent.
+	replay, err := svc.ApplyOp(ctx, board.ID, owner, dupOp)
+	if err != nil || !replay.AlreadyProcessed {
+		t.Fatalf("expected AlreadyProcessed=true on replay, got %+v err=%v", replay, err)
+	}
+
+	// Verify full snapshot state: copied card sits directly between srcCardID and nextCardID,
+	// only activeLabelID attached, tasks reset unchecked, custom fields preserved, no dates/assignees.
+	snap, err := svc.GetBoardSnapshot(ctx, board.ID, owner)
+	if err != nil {
+		t.Fatalf("GetBoardSnapshot: %v", err)
+	}
+	if len(snap.Cards) != 3 || snap.Cards[0].ID != srcCardID || snap.Cards[1].ID != dupCardID || snap.Cards[2].ID != nextCardID {
+		t.Fatalf("unexpected card order after duplicate+rebalance: %+v", snap.Cards)
+	}
+	dupCard := snap.Cards[1]
+	if dupCard.Title != "Release Checklist (Copy)" || dupCard.Description == nil || *dupCard.Description != "Ship notes" {
+		t.Fatalf("unexpected duplicated card core fields: %+v", dupCard)
+	}
+	if dupCard.StartDate != nil || dupCard.DueDate != nil || dupCard.IsDueCompleted {
+		t.Fatalf("expected nil dates and isDueCompleted=false on duplicated card: %+v", dupCard)
+	}
+	if len(snap.CardLabels) != 1 || snap.CardLabels[0].CardID != dupCardID || snap.CardLabels[0].LabelID != activeLabelID {
+		t.Fatalf("expected only active label attached to duplicated card, got %+v", snap.CardLabels)
+	}
+	if len(snap.CardAssignees) != 0 {
+		t.Fatalf("expected 0 assignees on duplicated card, got %+v", snap.CardAssignees)
+	}
+	if len(snap.TaskLists) != 1 || snap.TaskLists[0].ID != dupTLID || len(snap.Tasks) != 2 {
+		t.Fatalf("unexpected duplicated checklists/tasks: lists=%+v tasks=%+v", snap.TaskLists, snap.Tasks)
+	}
+	for _, tk := range snap.Tasks {
+		if tk.IsCompleted || tk.AssigneeUserID != nil || tk.LinkedCardID != nil {
+			t.Fatalf("expected duplicated task reset unchecked with no assignee/link: %+v", tk)
+		}
+	}
+	if len(snap.CustomFieldGroups) != 1 || snap.CustomFieldGroups[0].ID != dupGroupID ||
+		len(snap.CustomFields) != 1 || snap.CustomFields[0].Value != "P0" || !snap.CustomFields[0].ShowOnFrontOfCard {
+		t.Fatalf("unexpected duplicated custom fields: groups=%+v fields=%+v", snap.CustomFieldGroups, snap.CustomFields)
+	}
+
+	// Verify CARD_DUPLICATED activity entry appears in "moves" category.
+	actPage, err := svc.ListCardActivities(ctx, board.ID, dupCardID, owner, "moves", 10, "")
+	if err != nil || len(actPage.Activities) != 1 || actPage.Activities[0].Action != model.ActivityCardDuplicated {
+		t.Fatalf("expected 1 CARD_DUPLICATED activity in moves category, got %+v err=%v", actPage, err)
+	}
+}

@@ -23,6 +23,7 @@ const (
 	defaultPositionGap   = 65536.0
 	maxNameLen           = 120
 	maxProjectDescLen    = 10000
+	maxReorderProjects   = 500
 	controlEventsChannel = "control_events"
 	userEventsChannel    = "user_events"
 )
@@ -52,6 +53,8 @@ type ProjectSummary struct {
 	BoardCount    int                    `json:"boardCount"`
 	MemberCount   int                    `json:"memberCount"`
 	MemberPreview []ProjectMemberPreview `json:"memberPreview,omitempty"`
+	CustomOrder   *int                   `json:"customOrder,omitempty"`
+	IsPinned      bool                   `json:"isPinned"`
 }
 
 // ProjectMemberDetail enriches project_members with user display attributes.
@@ -126,10 +129,14 @@ func (s *Service) ListProjects(ctx context.Context, callerUserID uuid.UUID) ([]P
 					ORDER BY pm3.created_at ASC, pm3.user_id ASC
 					LIMIT 4
 				) m
-			), '[]'::json) AS member_preview
+			), '[]'::json) AS member_preview,
+			upp.position,
+			COALESCE(upp.is_pinned, false)
 		FROM projects p
 		LEFT JOIN project_members pm
 			ON pm.project_id = p.id AND pm.user_id = $1
+		LEFT JOIN user_project_preferences upp
+			ON upp.project_id = p.id AND upp.user_id = $1
 		WHERE p.deleted_at IS NULL
 			AND (
 				pm.user_id IS NOT NULL
@@ -140,7 +147,7 @@ func (s *Service) ListProjects(ctx context.Context, callerUserID uuid.UUID) ([]P
 					WHERE b.project_id = p.id AND b.deleted_at IS NULL
 				)
 			)
-		ORDER BY p.created_at ASC, p.id ASC
+		ORDER BY COALESCE(upp.is_pinned, false) DESC, upp.position ASC NULLS FIRST, p.updated_at DESC, p.created_at DESC, p.id ASC
 	`, callerUserID)
 	if err != nil {
 		return nil, fmt.Errorf("list projects: %w", err)
@@ -153,7 +160,7 @@ func (s *Service) ListProjects(ctx context.Context, callerUserID uuid.UUID) ([]P
 		var rawPreview []byte
 		if err := rows.Scan(
 			&ps.ID, &ps.Name, &ps.Description, &ps.BackgroundColor, &ps.CreatedAt, &ps.UpdatedAt, &ps.Role,
-			&ps.BoardCount, &ps.MemberCount, &rawPreview,
+			&ps.BoardCount, &ps.MemberCount, &rawPreview, &ps.CustomOrder, &ps.IsPinned,
 		); err != nil {
 			return nil, fmt.Errorf("scan project: %w", err)
 		}
@@ -165,6 +172,152 @@ func (s *Service) ListProjects(ctx context.Context, callerUserID uuid.UUID) ([]P
 		out = append(out, ps)
 	}
 	return out, rows.Err()
+}
+
+// ReorderProjects saves the caller's personal display order for accessible active projects.
+// Preserves each project's is_pinned flag and leaves any unseen newly-joined projects unordered (NULLS FIRST).
+func (s *Service) ReorderProjects(ctx context.Context, callerUserID uuid.UUID, projectIDs []uuid.UUID) ([]uuid.UUID, error) {
+	if len(projectIDs) > maxReorderProjects {
+		return nil, ErrInvalidInput
+	}
+	seen := make(map[uuid.UUID]struct{}, len(projectIDs))
+	for _, pid := range projectIDs {
+		if pid == uuid.Nil {
+			return nil, ErrInvalidInput
+		}
+		if _, dup := seen[pid]; dup {
+			return nil, ErrInvalidInput
+		}
+		seen[pid] = struct{}{}
+	}
+
+	var persisted []uuid.UUID
+	err := db.WithTx(ctx, s.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT p.id
+			FROM projects p
+			LEFT JOIN project_members pm ON pm.project_id = p.id AND pm.user_id = $1
+			WHERE p.deleted_at IS NULL
+			  AND (
+				  pm.user_id IS NOT NULL
+				  OR EXISTS (
+					  SELECT 1
+					  FROM boards b
+					  JOIN board_members bm ON bm.board_id = b.id AND bm.user_id = $1
+					  WHERE b.project_id = p.id AND b.deleted_at IS NULL
+				  )
+			  )
+		`, callerUserID)
+		if err != nil {
+			return fmt.Errorf("load accessible projects: %w", err)
+		}
+		accessibleSet := make(map[uuid.UUID]struct{})
+		accessibleList := make([]uuid.UUID, 0)
+		for rows.Next() {
+			var pid uuid.UUID
+			if err := rows.Scan(&pid); err != nil {
+				rows.Close()
+				return fmt.Errorf("scan accessible project: %w", err)
+			}
+			accessibleSet[pid] = struct{}{}
+			accessibleList = append(accessibleList, pid)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+
+		// Clean up stale preferences for projects the caller no longer accesses.
+		if len(accessibleList) == 0 {
+			if _, err := tx.Exec(ctx, `DELETE FROM user_project_preferences WHERE user_id = $1`, callerUserID); err != nil {
+				return fmt.Errorf("prune user project preferences: %w", err)
+			}
+		} else {
+			if _, err := tx.Exec(ctx, `
+				DELETE FROM user_project_preferences
+				WHERE user_id = $1 AND NOT (project_id = ANY($2))
+			`, callerUserID, accessibleList); err != nil {
+				return fmt.Errorf("prune user project preferences: %w", err)
+			}
+		}
+
+		filtered := make([]uuid.UUID, 0, len(projectIDs))
+		for _, pid := range projectIDs {
+			if _, ok := accessibleSet[pid]; ok {
+				filtered = append(filtered, pid)
+			}
+		}
+
+		for idx, pid := range filtered {
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO user_project_preferences (user_id, project_id, position, updated_at)
+				VALUES ($1, $2, $3, now())
+				ON CONFLICT (user_id, project_id) DO UPDATE
+				SET position = EXCLUDED.position,
+				    updated_at = EXCLUDED.updated_at
+			`, callerUserID, pid, idx); err != nil {
+				return fmt.Errorf("upsert user project order: %w", err)
+			}
+		}
+
+		persisted = filtered
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return persisted, nil
+}
+
+// SetProjectPinned pins or unpins a project in the caller's personal project list without altering custom order.
+func (s *Service) SetProjectPinned(ctx context.Context, callerUserID, projectID uuid.UUID, isPinned bool) (bool, error) {
+	if projectID == uuid.Nil {
+		return false, ErrInvalidInput
+	}
+
+	err := db.WithTx(ctx, s.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		var hasAccess bool
+		if err := tx.QueryRow(ctx, `
+			SELECT EXISTS (
+				SELECT 1
+				FROM projects p
+				LEFT JOIN project_members pm ON pm.project_id = p.id AND pm.user_id = $2
+				WHERE p.id = $1
+				  AND p.deleted_at IS NULL
+				  AND (
+					  pm.user_id IS NOT NULL
+					  OR EXISTS (
+						  SELECT 1
+						  FROM boards b
+						  JOIN board_members bm ON bm.board_id = b.id AND bm.user_id = $2
+						  WHERE b.project_id = p.id AND b.deleted_at IS NULL
+					  )
+				  )
+			)
+		`, projectID, callerUserID).Scan(&hasAccess); err != nil {
+			return fmt.Errorf("check project access: %w", err)
+		}
+		if !hasAccess {
+			return ErrForbidden
+		}
+
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO user_project_preferences (user_id, project_id, is_pinned, pinned_at, updated_at)
+			VALUES ($1, $2, $3, CASE WHEN $3 THEN now() ELSE NULL END, now())
+			ON CONFLICT (user_id, project_id) DO UPDATE
+			SET is_pinned = EXCLUDED.is_pinned,
+			    pinned_at = EXCLUDED.pinned_at,
+			    updated_at = EXCLUDED.updated_at
+		`, callerUserID, projectID, isPinned); err != nil {
+			return fmt.Errorf("upsert project pin: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	return isPinned, nil
 }
 
 // CreateProject creates a new project and adds the caller as project owner in one transaction.

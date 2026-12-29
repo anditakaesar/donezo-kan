@@ -255,6 +255,23 @@ export class ApiClient {
     );
   }
 
+  reorderProjects(projectIds: string[]): Promise<{ projectIds: string[] }> {
+    return this.request<{ projectIds: string[] }>('PUT', '/api/projects/order', {
+      projectIds,
+    });
+  }
+
+  setProjectPinned(
+    projectId: string,
+    isPinned: boolean,
+  ): Promise<{ projectId: string; isPinned: boolean }> {
+    return this.request<{ projectId: string; isPinned: boolean }>(
+      'PUT',
+      `/api/projects/${encodeURIComponent(projectId)}/pin`,
+      { isPinned },
+    );
+  }
+
   listProjectMembers(projectId: string): Promise<{ members: ProjectMemberDetail[] }> {
     return this.request<{ members: ProjectMemberDetail[] }>(
       'GET',

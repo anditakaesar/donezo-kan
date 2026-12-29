@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { BoardSnapshot } from '../types/board';
 import type { BoardEvent, OutboxOp } from '../types/sync';
-import { applyServerEvent, deriveVisibleBoard, reconcileLostOp } from './reducer';
+import { applyServerEvent, deriveVisibleBoard, entityKindForOpType, reconcileLostOp } from './reducer';
 
 const BOARD_ID = '00000000-0000-4000-8000-000000000001';
 const USER_ID = '00000000-0000-4000-8000-000000000010';
@@ -891,5 +891,133 @@ describe('reducer', () => {
     );
     expect(afterDelete.customFieldGroups).toHaveLength(0);
     expect(afterDelete.customFields).toHaveLength(0);
+  });
+
+  it('handles CARD_DUPLICATED optimistically, via server event, and lost-op reconciliation', () => {
+    let snap = baseSnapshot();
+    snap = applyServerEvent(
+      snap,
+      ev(1, 'LIST_CREATED', {
+        list: {
+          id: 'list-1',
+          boardId: BOARD_ID,
+          title: 'Todo',
+          position: 65536,
+          placementHlc: HLC1,
+          placementActorId: ACTOR_ID,
+          titleHlc: HLC1,
+          titleActorId: ACTOR_ID,
+          colorHlc: HLC1,
+          colorActorId: ACTOR_ID,
+          createdAt: ISO,
+          updatedAt: ISO,
+        },
+      }),
+    );
+    snap = applyServerEvent(
+      snap,
+      ev(2, 'LABEL_CREATED', {
+        label: {
+          id: 'label-1',
+          boardId: BOARD_ID,
+          name: 'Urgent',
+          color: '#EF4444',
+          position: 65536,
+          placementHlc: HLC1,
+          placementActorId: ACTOR_ID,
+          metaHlc: HLC1,
+          metaActorId: ACTOR_ID,
+          createdAt: ISO,
+          updatedAt: ISO,
+        },
+      }),
+    );
+
+    expect(entityKindForOpType('CARD_DUPLICATED')).toBe('card');
+
+    const dupVisible = deriveVisibleBoard(snap, [
+      {
+        seq: 1,
+        opId: 'op-dup-1',
+        boardId: BOARD_ID,
+        clientId: CLIENT_ID,
+        actorUserId: USER_ID,
+        type: 'CARD_DUPLICATED',
+        hlc: '1798372800020:00000',
+        payload: {
+          cardId: 'card-copy',
+          sourceCardId: 'card-src',
+          sourceCardTitle: 'Original',
+          listId: 'list-1',
+          title: 'Original (Copy)',
+          description: 'Specs',
+          position: 98304,
+          labelIds: ['label-1', 'label-missing'],
+          taskLists: [
+            {
+              taskListId: 'tl-copy',
+              name: 'Checklist',
+              position: 65536,
+              tasks: [{ taskId: 'tk-copy', name: 'Step 1', position: 65536 }],
+            },
+          ],
+          customFieldGroups: [
+            {
+              groupId: 'grp-copy',
+              name: 'Meta',
+              position: 65536,
+              fields: [
+                {
+                  fieldId: 'cf-copy',
+                  name: 'Owner',
+                  value: 'Platform',
+                  showOnFrontOfCard: true,
+                  position: 65536,
+                },
+              ],
+            },
+          ],
+        },
+        createdAtMs: 1798372800020,
+        attempts: 0,
+      },
+    ]);
+
+    expect(dupVisible.cards).toHaveLength(1);
+    expect(dupVisible.cards[0].id).toBe('card-copy');
+    expect(dupVisible.cards[0].title).toBe('Original (Copy)');
+    expect(dupVisible.cards[0].dueDate).toBeNull();
+    expect(dupVisible.cardLabels).toHaveLength(1);
+    expect(dupVisible.cardLabels[0].labelId).toBe('label-1');
+    expect(dupVisible.taskLists).toHaveLength(1);
+    expect(dupVisible.tasks).toHaveLength(1);
+    expect(dupVisible.tasks[0].isCompleted).toBe(false);
+    expect(dupVisible.customFieldGroups).toHaveLength(1);
+    expect(dupVisible.customFields[0].value).toBe('Platform');
+
+    // Authoritative server event application
+    const serverApplied = applyServerEvent(
+      snap,
+      ev(3, 'CARD_DUPLICATED', {
+        card: dupVisible.cards[0],
+        cardLabels: dupVisible.cardLabels,
+        taskLists: dupVisible.taskLists,
+        tasks: dupVisible.tasks,
+        customFieldGroups: dupVisible.customFieldGroups,
+        customFields: dupVisible.customFields,
+      }),
+    );
+    expect(serverApplied.cards).toHaveLength(1);
+    expect(serverApplied.tasks).toHaveLength(1);
+    expect(serverApplied.customFields).toHaveLength(1);
+
+    // Lost op reconciliation prunes card + children
+    const reconciled = reconcileLostOp(serverApplied, null, 'card', 'card-copy');
+    expect(reconciled.cards).toHaveLength(0);
+    expect(reconciled.cardLabels).toHaveLength(0);
+    expect(reconciled.taskLists).toHaveLength(0);
+    expect(reconciled.tasks).toHaveLength(0);
+    expect(reconciled.customFieldGroups).toHaveLength(0);
+    expect(reconciled.customFields).toHaveLength(0);
   });
 });

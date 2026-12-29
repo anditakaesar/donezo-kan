@@ -1,5 +1,6 @@
 export type ProjectRole = 'owner' | 'admin' | 'member';
 export type BoardRole = 'owner' | 'editor' | 'viewer';
+export type ProjectSortMode = 'custom' | 'updated' | 'name';
 
 export interface User {
   id: string;
@@ -20,6 +21,7 @@ export interface UserPreferences {
   subscribeToOwnCards: boolean;
   subscribeWhenCommenting: boolean;
   locale: string;
+  projectsSortMode: ProjectSortMode;
   updatedAt: string;
 }
 
@@ -27,6 +29,7 @@ export interface PreferencesPatch {
   subscribeToOwnCards?: boolean;
   subscribeWhenCommenting?: boolean;
   locale?: string;
+  projectsSortMode?: ProjectSortMode;
 }
 
 export interface UserSessionSummary {
@@ -77,6 +80,8 @@ export interface ProjectSummary {
   boardCount?: number;
   memberCount?: number;
   memberPreview?: ProjectMemberPreview[];
+  customOrder?: number | null;
+  isPinned?: boolean;
 }
 
 export interface ProjectMemberDetail {
