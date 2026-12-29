@@ -1,5 +1,23 @@
 # Release Notes
 
+## v0.3.0 (2026-12-29)
+
+Seamless rich Markdown card descriptions, 1-click offline-first card duplication, per-user project arrangement & pinning, and Kanban drag-and-drop fixes.
+
+### New Features & UX Improvements
+- **Seamless Rich Markdown Description Editor (`@mdxeditor/editor` + `remark-gfm`)**: Replaced the split Write/Preview description textarea with a lazy-loaded, always-editable inline MDXEditor canvas that blends directly into the card detail body (zero outer box, `Edit`, or `Save`/`Cancel` clutter). Includes a focus-revealed formatting toolbar, live Markdown shortcuts (`#`, `-`, `>`, `` ``` ``), Rich Text / Source toggle, GFM tables/strikethrough/checklists, CodeMirror fenced code blocks, debounced + blur/close/`Ctrl+Enter` auto-save, live remote sync, and paste/drop/toolbar image uploads while keeping raw HTML disabled and URLs/images strictly allowlisted.
+- **1-Click Offline-First Card Duplication**: Added instant card duplication from both the `KanbanCard` hover/focus action and the `CardDetailModal` Actions sidebar (opening the new copy automatically from the modal). Backed by a single atomic `CARD_DUPLICATED` sync operation (`OpsMaxBodyBytes` raised to `512 KiB`) that places a minimal copy (`"{title} (Copy)"` truncated safely to `<= 200` runes, description, active labels, unchecked checklists/tasks, and custom field groups/fields; omitting dates, assignees, comments, attachments, and history) directly below the source card with a single activity log entry.
+- **Per-User Project Arrangement, Pinning & Persisted Sort Mode**: Added `PUT /api/projects/order` and `PUT /api/projects/{projectId}/pin` plus persisted `projectsSortMode` (`custom` | `updated` | `name`) on `/api/auth/me/preferences`. On `ProjectsPage`, every accessible project (including for board-only members) features a 1-click Pin/Unpin toggle (rendering a **Pinned** section above **Other projects** when any project is pinned) and dedicated `@dnd-kit` drag handles for within-section custom reordering (disabled during active search; dragging from `updated`/`name` auto-switches to `custom`).
+
+### Bug Fixes
+- **Fixed First-List Card Drag Visual Jump (`BoardWorkspacePage`)**: Conditionally mounted only the active mobile (`< md`) or desktop (`>= md`) Kanban layout inside `<DndContext>` using `window.matchMedia('(min-width: 48rem)')`, preventing hidden mobile columns from registering duplicate `display: none` `(0, 0)` `useSortable` refs for the first list. Also fixed same-list bottom-drop insertion indexing when dropping a card over a list container.
+
+### Database Migrations Added
+- `00009_card_duplicated_event.sql` — Adds `'CARD_DUPLICATED'` to the `board_event_type` enum.
+- `00010_user_project_preferences.sql` — Creates `user_project_preferences(user_id, project_id, position, is_pinned, pinned_at, updated_at)` and adds `user_preferences.projects_sort_mode` (`DEFAULT 'custom'`, fully reversible).
+
+---
+
 ## v0.2.0 (2026-12-28)
 
 Theme selection with dark modes, per-project backgrounds, inline paste-to-attach images, mobile navigation & canvas UX upgrades, and full-stack Audit Round 2 security and sync hardening.

@@ -7,7 +7,10 @@ A production-grade, self-hosted, multi-user, offline-first Kanban web applicatio
 ## Features
 
 ### Core Kanban & Offline-First Sync
-- **Projects & Boards**: Multi-project organization with drag-and-drop lists and cards (`@dnd-kit`), Markdown descriptions & comments (sanitized, raw HTML disabled), checklists (`task_lists` & `tasks`), color labels, assignees, and live in-app notifications (assignments, comments, `@mentions`, due-soon reminders, board invites).
+- **Projects & Boards**: Multi-project organization with per-user drag-and-drop project ordering, 1-click project pinning (`Pinned` vs `Other projects`), persisted sort modes (`Custom order`, `Recently updated`, `Name (A–Z)`), per-project canvas backgrounds, 12 curated list colors, drag-and-drop lists and cards (`@dnd-kit`), checklists (`task_lists` & `tasks`), color labels, assignees, and live in-app notifications (assignments, comments, `@mentions`, due-soon reminders, board invites).
+- **Seamless Rich Markdown Editor**: Always-editable inline card description powered by `@mdxeditor/editor` + `remark-gfm` with focus-revealed toolbar, live Markdown shortcuts (`#`, `-`, `>`, `` ``` ``), Rich Text / Source toggle, GFM tables/checklists/strikethrough, CodeMirror code blocks, debounced/blur auto-save, and inline paste/drop/upload card images (raw HTML disabled, strict `http:`/`https:`/`mailto:` and same-origin attachment allowlist).
+- **1-Click Card Duplication**: Instant offline-first card duplication into the same list directly below the source card (atomic `CARD_DUPLICATED` sync operation copying description, labels, unchecked checklists, and custom field groups) from both the card hover action and Card Detail Actions sidebar.
+- **Themes & Dark Modes**: 6 browser-persisted themes (`Executive Slate`, `Nordic Frost`, `Warm Alabaster`, `Forest Harbor`, plus dark modes `Obsidian Carbon` and `Midnight Indigo`) with zero-flash initialization and cross-tab sync.
 - **True Offline-First Sync**: Per-user IndexedDB (`kanban_sync_{userId}`), Web Locks leader election, `BroadcastChannel` multi-tab sync, packed 64-bit Hybrid Logical Clocks (HLC), per-field LWW on scalars, LWW-Element-Set on labels/assignees, delete-wins tombstones, fractional positioning with transparent rebalancing, and `410 Gone` full-snapshot resync preserving queued offline edits.
 - **Non-Destructive `401` Re-Authentication**: If a session expires while offline with unsynced changes, sync pauses safely and prompts inline password or SSO re-authentication without losing local edits.
 
@@ -28,7 +31,7 @@ A production-grade, self-hosted, multi-user, offline-first Kanban web applicatio
 ## Architecture Highlights
 
 - **Single Go Binary + PostgreSQL 18**: No Redis, NATS, or ORM required. Real-time fan-out uses PostgreSQL transactional wake-up-only `LISTEN/NOTIFY` (`< 100` bytes).
-- **Zero-Bloat Backend (`server/`)**: Go 1.27+ stdlib `net/http`, `pgx/v5/pgxpool`, `coder/websocket`, `goose/v3` embedded migrations (`00001`–`00007`), and `golang.org/x/crypto`.
+- **Zero-Bloat Backend (`server/`)**: Go 1.27+ stdlib `net/http`, `pgx/v5/pgxpool`, `coder/websocket`, `goose/v3` embedded migrations (`00001`–`00010`), and `golang.org/x/crypto`.
 - **Modern SPA (`client/`)**: Vite + React 19 + TypeScript + Tailwind CSS v4, embedded directly into the Go binary via `//go:embed`.
 - **Defense-in-Depth**: Layered CSRF (`Sec-Fetch-Site` + strict `Origin` + `X-CSRF-Protection: 1`), strict WS `Origin` check, CSP/HSTS/`Referrer-Policy: no-referrer` on auth paths, route-aware body limits & write deadlines, and composite `(id, board_id)` foreign keys.
 
@@ -200,7 +203,7 @@ STORAGE_LOCAL_DIR=/var/lib/donezo-kanban/attachments \
 ```
 Manual container builds are supported via [deploy/Dockerfile](deploy/Dockerfile):
 ```bash
-docker build -f deploy/Dockerfile --build-arg VERSION=v0.2.0 -t donezo-kanban:v0.2.0 .
+docker build -f deploy/Dockerfile --build-arg VERSION=v0.3.0 -t donezo-kanban:v0.3.0 .
 ```
 
 ### 4. Health Checks & Monitoring
