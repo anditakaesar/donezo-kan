@@ -62,9 +62,10 @@ export interface CardMarkdownEditorProps {
   initialMarkdown: string;
   isOnline: boolean;
   uploadingCount: number;
-  onChange: (markdown: string) => void;
+  onChange: (markdown: string, initialMarkdownNormalize: boolean) => void;
   onUploadImage: (file: File) => Promise<string>;
   onUploadError: (message: string | null) => void;
+  onFocusChange?: (focused: boolean) => void;
   onRequestSave?: () => void;
 }
 
@@ -148,6 +149,15 @@ function readIsDarkTheme(): boolean {
   return document.documentElement.getAttribute('data-theme-mode') === 'dark';
 }
 
+function isNodeInsideEditorOrPopup(node: EventTarget | null, container: HTMLElement | null): boolean {
+  if (!(node instanceof Node)) return false;
+  if (container && container.contains(node)) return true;
+  if (node instanceof Element) {
+    return Boolean(node.closest('.mdxeditor-popup-container'));
+  }
+  return Boolean(node.parentElement?.closest('.mdxeditor-popup-container'));
+}
+
 export const CardMarkdownEditor = forwardRef<CardMarkdownEditorHandle, CardMarkdownEditorProps>(
   function CardMarkdownEditor(
     {
@@ -157,12 +167,15 @@ export const CardMarkdownEditor = forwardRef<CardMarkdownEditorHandle, CardMarkd
       onChange,
       onUploadImage,
       onUploadError,
+      onFocusChange,
       onRequestSave,
     },
     ref,
   ) {
     const editorRef = useRef<MDXEditorMethods>(null);
+    const wrapperRef = useRef<HTMLDivElement>(null);
     const [isDark, setIsDark] = useState<boolean>(readIsDarkTheme);
+    const [isFocused, setIsFocused] = useState<boolean>(false);
 
     // Keep latest callbacks in refs so MDXEditor plugins array stays referentially stable
     const isOnlineRef = useRef(isOnline);
@@ -171,6 +184,8 @@ export const CardMarkdownEditor = forwardRef<CardMarkdownEditorHandle, CardMarkd
     onUploadImageRef.current = onUploadImage;
     const onUploadErrorRef = useRef(onUploadError);
     onUploadErrorRef.current = onUploadError;
+    const onFocusChangeRef = useRef(onFocusChange);
+    onFocusChangeRef.current = onFocusChange;
 
     const toolbarContextValue = useMemo<EditorToolbarState>(
       () => ({
@@ -190,13 +205,39 @@ export const CardMarkdownEditor = forwardRef<CardMarkdownEditorHandle, CardMarkd
       return () => observer.disconnect();
     }, []);
 
+    // Track focus across both the inline editor and MDXEditor's body-portaled popups
+    useEffect(() => {
+      if (!isFocused) return;
+      const checkFocusOutside = (target: EventTarget | null) => {
+        if (isNodeInsideEditorOrPopup(target, wrapperRef.current)) return;
+        setIsFocused(false);
+        onFocusChangeRef.current?.(false);
+      };
+      const onPointerDown = (e: PointerEvent) => {
+        checkFocusOutside(e.target);
+      };
+      const onFocusIn = (e: FocusEvent) => {
+        checkFocusOutside(e.target);
+      };
+      document.addEventListener('pointerdown', onPointerDown, true);
+      document.addEventListener('focusin', onFocusIn, true);
+      return () => {
+        document.removeEventListener('pointerdown', onPointerDown, true);
+        document.removeEventListener('focusin', onFocusIn, true);
+      };
+    }, [isFocused]);
+
     useImperativeHandle(
       ref,
       () => ({
         getMarkdown: () => editorRef.current?.getMarkdown() ?? initialMarkdown,
         setMarkdown: (value: string) => editorRef.current?.setMarkdown(value),
         insertMarkdown: (value: string) => editorRef.current?.insertMarkdown(value),
-        focus: () => editorRef.current?.focus(undefined, { defaultSelection: 'rootEnd' }),
+        focus: () => {
+          setIsFocused(true);
+          onFocusChangeRef.current?.(true);
+          editorRef.current?.focus(undefined, { defaultSelection: 'rootEnd' });
+        },
       }),
       [initialMarkdown],
     );
@@ -274,25 +315,46 @@ export const CardMarkdownEditor = forwardRef<CardMarkdownEditorHandle, CardMarkd
       [],
     );
 
+    const isActive = isFocused || uploadingCount > 0;
+
     return (
       <EditorToolbarContext.Provider value={toolbarContextValue}>
         <div
+          ref={wrapperRef}
+          onFocusCapture={() => {
+            if (!isFocused) {
+              setIsFocused(true);
+              onFocusChangeRef.current?.(true);
+            }
+          }}
           onKeyDown={(e) => {
             if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && onRequestSave) {
               e.preventDefault();
               onRequestSave();
+              if (document.activeElement instanceof HTMLElement) {
+                document.activeElement.blur();
+              }
+              setIsFocused(false);
+              onFocusChangeRef.current?.(false);
+            } else if (e.key === 'Escape' && !e.defaultPrevented) {
+              e.stopPropagation();
+              if (document.activeElement instanceof HTMLElement) {
+                document.activeElement.blur();
+              }
+              setIsFocused(false);
+              onFocusChangeRef.current?.(false);
             }
           }}
         >
           <MDXEditor
             ref={editorRef}
             markdown={initialMarkdown}
-            onChange={(md) => onChange(md)}
+            onChange={(md, initialMarkdownNormalize) => onChange(md, initialMarkdownNormalize)}
             onError={({ error }) => onUploadError(error)}
             suppressHtmlProcessing
-            autoFocus={{ defaultSelection: 'rootEnd', preventScroll: true }}
-            placeholder="Add a detailed description (Markdown shortcuts supported — type #, -, >, ``` or paste images)..."
-            className={`donezo-mdx-editor${isDark ? ' dark-theme' : ''}`}
+            autoFocus={false}
+            placeholder="Write a description… (Markdown shortcuts supported)"
+            className={`donezo-mdx-editor donezo-mdx-seamless${isActive ? ' donezo-mdx-active' : ''}${isDark ? ' dark-theme' : ''}`}
             contentEditableClassName="md-prose donezo-mdx-content"
             plugins={plugins}
           />

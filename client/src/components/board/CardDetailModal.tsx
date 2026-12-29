@@ -675,13 +675,19 @@ export function CardDetailModal({
   const [titleDraft, setTitleDraft] = useState(card?.title ?? '');
   const [duplicatingCard, setDuplicatingCard] = useState(false);
 
-  // Markdown Description editing & inline image uploads
-  const [editingDesc, setEditingDesc] = useState(false);
+  // Seamless Markdown Description editing & auto-save + inline image uploads
   const [descDraft, setDescDraft] = useState(card?.description ?? '');
+  const [descEditorFocused, setDescEditorFocused] = useState(false);
+  const [descSaveState, setDescSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [descUploadingCount, setDescUploadingCount] = useState(0);
   const [descUploadError, setDescUploadError] = useState<string | null>(null);
   const descEditorRef = useRef<CardMarkdownEditorHandle>(null);
   const descSectionRef = useRef<HTMLElement>(null);
+  const descDirtyRef = useRef(false);
+  const descSavedRef = useRef(card?.description ?? '');
+  const descLatestDraftRef = useRef(card?.description ?? '');
+  const descSaveTimerRef = useRef<number | null>(null);
+  const descSavedBadgeTimerRef = useRef<number | null>(null);
   const triggerAttachmentUploadRef = useRef<(() => void) | null>(null);
   const [attachmentsRefreshSeq, setAttachmentsRefreshSeq] = useState(0);
   const [inlineLightbox, setInlineLightbox] = useState<{ src: string; alt: string } | null>(null);
@@ -817,6 +823,65 @@ export function CardDetailModal({
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
   );
 
+  const flushDescriptionSave = useCallback(
+    async (overrideMarkdown?: string, targetCardIdOverride?: string) => {
+      if (descSaveTimerRef.current !== null) {
+        window.clearTimeout(descSaveTimerRef.current);
+        descSaveTimerRef.current = null;
+      }
+      const targetId = targetCardIdOverride ?? activeCardIdRef.current;
+      if (!targetId || !canWrite) return;
+      if (descUploadingCount > 0 && overrideMarkdown === undefined) return;
+
+      const raw =
+        overrideMarkdown ??
+        (targetId === activeCardIdRef.current ? descEditorRef.current?.getMarkdown() : undefined) ??
+        descLatestDraftRef.current;
+      const normalized = raw.trim() ? raw : null;
+      const prevNormalized = descSavedRef.current.trim() ? descSavedRef.current : null;
+
+      if (!descDirtyRef.current && normalized === prevNormalized) {
+        return;
+      }
+      if (normalized === prevNormalized) {
+        descDirtyRef.current = false;
+        return;
+      }
+
+      descSavedRef.current = normalized ?? '';
+      descLatestDraftRef.current = normalized ?? '';
+      descDirtyRef.current = false;
+      if (mountedRef.current && activeCardIdRef.current === targetId) {
+        setDescSaveState('saving');
+      }
+      try {
+        await enqueueOp('CARD_UPDATED', {
+          cardId: targetId,
+          description: normalized,
+        });
+        if (mountedRef.current && activeCardIdRef.current === targetId) {
+          setDescSaveState('saved');
+          if (descSavedBadgeTimerRef.current !== null) {
+            window.clearTimeout(descSavedBadgeTimerRef.current);
+          }
+          descSavedBadgeTimerRef.current = window.setTimeout(() => {
+            if (mountedRef.current) setDescSaveState('idle');
+          }, 1600);
+        }
+      } catch {
+        if (mountedRef.current && activeCardIdRef.current === targetId) {
+          setDescSaveState('idle');
+        }
+      }
+    },
+    [canWrite, descUploadingCount, enqueueOp],
+  );
+
+  const handleCloseModal = useCallback(() => {
+    void flushDescriptionSave();
+    onClose();
+  }, [flushDescriptionSave, onClose]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -830,13 +895,13 @@ export function CardDetailModal({
         } else if (popover !== 'none') {
           setPopover('none');
         } else {
-          onClose();
+          handleCloseModal();
         }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [inlineLightbox, popover, onClose]);
+  }, [inlineLightbox, popover, handleCloseModal]);
 
   const mountedRef = useRef(true);
   const activeCardIdRef = useRef(cardId);
@@ -846,15 +911,34 @@ export function CardDetailModal({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (descSaveTimerRef.current !== null) {
+        window.clearTimeout(descSaveTimerRef.current);
+      }
+      if (descSavedBadgeTimerRef.current !== null) {
+        window.clearTimeout(descSavedBadgeTimerRef.current);
+      }
     };
   }, []);
 
   // Reset all per-card drafts, upload states, and popovers ONLY when navigating to a different card.
   useEffect(() => {
+    if (descSaveTimerRef.current !== null) {
+      window.clearTimeout(descSaveTimerRef.current);
+      descSaveTimerRef.current = null;
+    }
+    if (descSavedBadgeTimerRef.current !== null) {
+      window.clearTimeout(descSavedBadgeTimerRef.current);
+      descSavedBadgeTimerRef.current = null;
+    }
+    const initialDesc = card?.description ?? '';
     setTitleDraft(card?.title ?? '');
-    setDescDraft(card?.description ?? '');
+    setDescDraft(initialDesc);
+    descSavedRef.current = initialDesc;
+    descLatestDraftRef.current = initialDesc;
+    descDirtyRef.current = false;
     setEditingTitle(false);
-    setEditingDesc(false);
+    setDescEditorFocused(false);
+    setDescSaveState('idle');
     setPopover('none');
     setDatesError(null);
     setCommentDraft('');
@@ -876,9 +960,14 @@ export function CardDetailModal({
   }, [card?.id, card?.title, editingTitle]);
 
   useEffect(() => {
-    if (!card || editingDesc || descUploadingCount > 0) return;
-    setDescDraft(card.description ?? '');
-  }, [card?.id, card?.description, editingDesc, descUploadingCount]);
+    if (!card || descEditorFocused || descDirtyRef.current || descUploadingCount > 0) return;
+    const remoteDesc = card.description ?? '';
+    if (remoteDesc === descSavedRef.current) return;
+    descSavedRef.current = remoteDesc;
+    descLatestDraftRef.current = remoteDesc;
+    setDescDraft(remoteDesc);
+    descEditorRef.current?.setMarkdown(remoteDesc);
+  }, [card?.id, card?.description, descEditorFocused, descUploadingCount]);
 
   useEffect(() => {
     if (!card || popover === 'dueDate') return;
@@ -1097,20 +1186,29 @@ export function CardDetailModal({
     }
   }
 
+  function handleDescriptionChange(nextMarkdown: string, initialMarkdownNormalize: boolean) {
+    if (initialMarkdownNormalize) return;
+    setDescDraft(nextMarkdown);
+    descLatestDraftRef.current = nextMarkdown;
+    descDirtyRef.current = true;
+    if (descSaveTimerRef.current !== null) {
+      window.clearTimeout(descSaveTimerRef.current);
+    }
+    descSaveTimerRef.current = window.setTimeout(() => {
+      void flushDescriptionSave(nextMarkdown);
+    }, 1000);
+  }
+
   function handleInsertAttachmentIntoDescription(att: CardAttachmentEntity) {
     if (!card || !att.isImage || !canWrite) return;
     const snippet = buildInlineImageMarkdown(att.filename, board.boardId, card.id, att.id);
-    if (editingDesc && descEditorRef.current) {
-      const current = descEditorRef.current.getMarkdown();
-      const next = current.trim().length > 0 ? `${current}\n\n${snippet}` : snippet;
-      descEditorRef.current.setMarkdown(next);
-      setDescDraft(next);
-    } else {
-      const base = editingDesc ? descDraft : (card.description ?? '');
-      const next = base.trim().length > 0 ? `${base}\n\n${snippet}` : snippet;
-      setDescDraft(next);
-      setEditingDesc(true);
-    }
+    const current = descEditorRef.current?.getMarkdown() ?? descLatestDraftRef.current;
+    const next = current.trim().length > 0 ? `${current}\n\n${snippet}` : snippet;
+    descEditorRef.current?.setMarkdown(next);
+    setDescDraft(next);
+    descLatestDraftRef.current = next;
+    descDirtyRef.current = true;
+    void flushDescriptionSave(next);
     requestAnimationFrame(() => {
       descSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       descEditorRef.current?.focus();
@@ -1143,18 +1241,6 @@ export function CardDetailModal({
       setUploadingCount: isEdit ? setEditCommentUploadingCount : setCommentUploadingCount,
       setError: setCommentUploadError,
     });
-  }
-
-  async function saveDescription() {
-    if (!card || descUploadingCount > 0) return;
-    const latestMarkdown = descEditorRef.current?.getMarkdown() ?? descDraft;
-    setDescDraft(latestMarkdown);
-    await enqueueOp('CARD_UPDATED', {
-      cardId: card.id,
-      description: latestMarkdown.trim() ? latestMarkdown : null,
-    });
-    setEditingDesc(false);
-    setDescUploadError(null);
   }
 
   async function handleMoveToList(targetListId: string) {
@@ -1416,7 +1502,7 @@ export function CardDetailModal({
     <div
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/68 sm:p-4 overflow-y-auto"
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget) handleCloseModal();
       }}
     >
       <div
@@ -1460,7 +1546,7 @@ export function CardDetailModal({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleCloseModal}
             aria-label="Close card detail"
             className="h-8 w-8 inline-flex items-center justify-center border border-transparent text-text-secondary hover:border-border-light hover:bg-surface-hover hover:text-text-primary cursor-pointer shrink-0"
           >
@@ -1593,63 +1679,63 @@ export function CardDetailModal({
                 </div>
               )}
 
-              {/* Description Section */}
-              <section ref={descSectionRef} className="space-y-2">
-                <div className="flex items-center justify-between">
+              {/* Description Section — seamless inline canvas matching card body */}
+              <section ref={descSectionRef} className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2 min-h-[24px]">
                   <div className="flex items-center gap-2">
                     <AlignLeft className="h-4 w-4 text-text-secondary" />
                     <h3 className="text-sm font-semibold text-text-primary">Description</h3>
                   </div>
-                  {canWrite && !editingDesc && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDescDraft(card.description ?? '');
-                        setDescUploadError(null);
-                        setEditingDesc(true);
-                      }}
-                      className="h-8 inline-flex items-center justify-center border border-border-light bg-surface-subtle px-3 text-xs font-medium text-text-primary hover:bg-surface-hover cursor-pointer shadow-block-xs"
-                    >
-                      Edit
-                    </button>
-                  )}
+                  <div className="flex items-center gap-2 text-[11px]">
+                    {descUploadingCount > 0 ? (
+                      <span className="font-medium text-brand-primary">
+                        Uploading {descUploadingCount}{' '}
+                        {descUploadingCount === 1 ? 'image' : 'images'}...
+                      </span>
+                    ) : descSaveState === 'saving' ? (
+                      <span className="text-text-muted">Saving...</span>
+                    ) : descSaveState === 'saved' ? (
+                      <span className="text-emerald-600 font-medium">Saved</span>
+                    ) : null}
+                  </div>
                 </div>
 
-                {editingDesc && canWrite ? (
-                  <div className="space-y-2.5">
-                    <div className="border border-border-light bg-surface-modal shadow-block-xs">
-                      <Suspense
-                        fallback={
-                          <div className="p-4 min-h-[180px] text-xs text-text-muted flex items-center justify-center">
-                            Loading editor...
-                          </div>
-                        }
-                      >
-                        <LazyCardMarkdownEditor
-                          ref={descEditorRef}
-                          initialMarkdown={descDraft}
-                          isOnline={isOnline}
-                          uploadingCount={descUploadingCount}
-                          onChange={setDescDraft}
-                          onUploadImage={uploadDescriptionImage}
-                          onUploadError={setDescUploadError}
-                          onRequestSave={() => void saveDescription()}
-                        />
-                      </Suspense>
-
-                      <div className="px-3 py-1.5 bg-surface-subtle border-t border-border-light text-[11px] text-text-muted flex flex-wrap items-center justify-between gap-2">
-                        <span>
-                          Rich Markdown editor · Type #, -, &gt;, ``` or toggle Source · Paste or
-                          drop images when online · Ctrl/⌘+Enter to save
-                        </span>
-                        {descUploadingCount > 0 && (
-                          <span className="font-medium text-brand-primary">
-                            Uploading {descUploadingCount}{' '}
-                            {descUploadingCount === 1 ? 'image' : 'images'}...
-                          </span>
-                        )}
-                      </div>
-                    </div>
+                {canWrite ? (
+                  <div className="space-y-2">
+                    <Suspense
+                      fallback={
+                        <div className="py-1 min-h-[48px]">
+                          {card.description && card.description.trim() ? (
+                            <SafeMarkdown
+                              content={card.description}
+                              onOpenImage={(src, alt) => setInlineLightbox({ src, alt })}
+                            />
+                          ) : (
+                            <p className="text-sm text-text-muted">
+                              Write a description… (Markdown shortcuts supported)
+                            </p>
+                          )}
+                        </div>
+                      }
+                    >
+                      <LazyCardMarkdownEditor
+                        key={card.id}
+                        ref={descEditorRef}
+                        initialMarkdown={descDraft}
+                        isOnline={isOnline}
+                        uploadingCount={descUploadingCount}
+                        onChange={handleDescriptionChange}
+                        onUploadImage={uploadDescriptionImage}
+                        onUploadError={setDescUploadError}
+                        onFocusChange={(focused) => {
+                          setDescEditorFocused(focused);
+                          if (!focused) {
+                            void flushDescriptionSave();
+                          }
+                        }}
+                        onRequestSave={() => void flushDescriptionSave()}
+                      />
+                    </Suspense>
 
                     {descUploadError && (
                       <div className="flex items-start justify-between gap-2 border border-red-200 bg-red-50 px-3 py-2 text-xs text-status-danger">
@@ -1664,62 +1750,16 @@ export function CardDetailModal({
                         </button>
                       </div>
                     )}
-
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={descUploadingCount > 0}
-                        onClick={() => void saveDescription()}
-                        className="h-8 inline-flex items-center justify-center bg-brand-primary border border-brand-primary-hover px-3.5 text-xs font-medium text-white hover:bg-brand-primary-hover disabled:opacity-50 cursor-pointer shadow-block-xs"
-                      >
-                        {descUploadingCount > 0 ? 'Uploading image...' : 'Save'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDescDraft(card.description ?? '');
-                          setDescUploadError(null);
-                          setEditingDesc(false);
-                        }}
-                        className="h-8 inline-flex items-center justify-center border border-border-light bg-surface-subtle px-3.5 text-xs font-medium text-text-secondary hover:bg-surface-hover cursor-pointer"
-                      >
-                        Cancel
-                      </button>
-                    </div>
                   </div>
                 ) : card.description && card.description.trim() ? (
-                  <div
-                    onClick={() => {
-                      if (canWrite) {
-                        setDescDraft(card.description ?? '');
-                        setDescUploadError(null);
-                        setEditingDesc(true);
-                      }
-                    }}
-                    className={`bg-surface-subtle border border-border-light p-3.5 shadow-block-xs ${
-                      canWrite ? 'cursor-pointer hover:border-slate-400' : ''
-                    }`}
-                  >
+                  <div className="py-1">
                     <SafeMarkdown
                       content={card.description}
                       onOpenImage={(src, alt) => setInlineLightbox({ src, alt })}
                     />
                   </div>
                 ) : (
-                  <button
-                    type="button"
-                    disabled={!canWrite}
-                    onClick={() => {
-                      setDescDraft(card.description ?? '');
-                      setDescUploadError(null);
-                      setEditingDesc(true);
-                    }}
-                    className="w-full text-left bg-surface-subtle border border-dashed border-border-light p-3.5 text-xs text-text-muted hover:bg-surface-hover disabled:cursor-default cursor-pointer"
-                  >
-                    {canWrite
-                      ? 'Add a more detailed description (Markdown supported)...'
-                      : 'No description provided.'}
-                  </button>
+                  <p className="py-1 text-xs text-text-muted">No description provided.</p>
                 )}
               </section>
 
