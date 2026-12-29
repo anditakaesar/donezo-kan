@@ -67,4 +67,25 @@ describe('SafeMarkdown XSS & URL sanitization', () => {
     expect(html).toContain('[image: External tracker]');
     expect(html).toContain('[image: Inline data]');
   });
+
+  it('renders GFM tables, strikethrough, and task lists while keeping raw HTML escaped', () => {
+    const payload = [
+      '| Col A | Col B |',
+      '| --- | --- |',
+      '| ~~old~~ | **new** |',
+      '',
+      '- [x] Done item',
+      '- [ ] Pending item',
+      '',
+      '<iframe src="https://evil.example"></iframe>',
+    ].join('\n');
+
+    const html = renderToStaticMarkup(<SafeMarkdown content={payload} />);
+
+    expect(html).toContain('<table>');
+    expect(html).toContain('<del>old</del>');
+    expect(html).toContain('type="checkbox"');
+    expect(html).not.toContain('<iframe');
+    expect(html).toContain('&lt;iframe');
+  });
 });

@@ -187,6 +187,17 @@ export function validateInlineImageFile(
 }
 
 /**
+ * Builds the canonical first-party card attachment inline image preview URL.
+ */
+export function buildInlineAttachmentImageUrl(
+  boardId: string,
+  cardId: string,
+  attachmentId: string,
+): string {
+  return `/api/boards/${encodeURIComponent(boardId)}/cards/${encodeURIComponent(cardId)}/attachments/${encodeURIComponent(attachmentId)}/download?inline=1`;
+}
+
+/**
  * Builds safe Markdown syntax referencing a first-party card attachment inline preview.
  */
 export function buildInlineImageMarkdown(
@@ -196,7 +207,7 @@ export function buildInlineImageMarkdown(
   attachmentId: string,
 ): string {
   const safeAlt = (filename || 'image').replace(/[[\]\r\n]/g, '').trim() || 'image';
-  return `![${safeAlt}](/api/boards/${encodeURIComponent(boardId)}/cards/${encodeURIComponent(cardId)}/attachments/${encodeURIComponent(attachmentId)}/download?inline=1)`;
+  return `![${safeAlt}](${buildInlineAttachmentImageUrl(boardId, cardId, attachmentId)})`;
 }
 
 export function validateFileForUpload(

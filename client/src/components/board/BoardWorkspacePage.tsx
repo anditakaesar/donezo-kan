@@ -103,8 +103,29 @@ export function BoardWorkspacePage({
   const [searchQuery, setSearchQuery] = useState('');
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
-  // Mobile single-column list switcher
+  // Mobile single-column list switcher + viewport breakpoint tracking.
+  // Only one of the mobile or desktop Kanban layouts may be mounted inside <DndContext>
+  // at a time: mounting both via CSS `md:hidden` / `hidden md:flex` registers duplicate
+  // @dnd-kit useSortable IDs for the first list using display:none (0,0) rects, causing
+  // dragged cards and siblings in the first list to jump/fly visually.
   const [mobileListId, setMobileListId] = useState<string | null>(null);
+  const [isDesktopViewport, setIsDesktopViewport] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return true;
+    }
+    return window.matchMedia('(min-width: 48rem)').matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return;
+    }
+    const mq = window.matchMedia('(min-width: 48rem)');
+    const onChange = (e: MediaQueryListEvent) => setIsDesktopViewport(e.matches);
+    setIsDesktopViewport(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
 
   // Create Board modal
   const [createBoardOpen, setCreateBoardOpen] = useState(false);
@@ -589,8 +610,8 @@ export function BoardWorkspacePage({
     // Dropping over a list container
     if (overId.startsWith('list:')) {
       const targetListId = overId.slice('list:'.length);
-      const siblings = (cardsByList.get(targetListId) ?? []).filter((c) => c.id !== movingCard.id);
-      return { listId: targetListId, index: siblings.length };
+      const fullList = cardsByList.get(targetListId) ?? [];
+      return { listId: targetListId, index: fullList.length };
     }
 
     // Dropping over another card
@@ -1289,230 +1310,232 @@ export function BoardWorkspacePage({
           onDragCancel={handleDragCancel}
           onDragEnd={(ev) => void handleDragEnd(ev)}
         >
-          {/* MOBILE (< md): Single-column List Switcher */}
-          <div className="md:hidden flex-1 flex flex-col overflow-hidden px-3 py-3 gap-3">
-            <div className="flex items-center gap-2 overflow-x-auto pb-1 shrink-0">
-              {orderedLists.map((l) => {
-                const count = cardsByList.get(l.id)?.length ?? 0;
-                const selected = l.id === mobileListId;
-                return (
-                  <button
-                    key={l.id}
-                    type="button"
-                    onClick={() => setMobileListId(l.id)}
-                    className={`h-8 inline-flex items-center px-3 text-xs font-semibold whitespace-nowrap border transition-colors cursor-pointer shadow-block-xs ${
-                      selected
-                        ? 'bg-brand-primary border-brand-primary-hover text-white'
-                        : 'bg-board-control-bg border-board-control-border text-text-board hover:bg-board-control-hover'
-                    }`}
-                  >
-                    {l.title} ({count})
-                  </button>
-                );
-              })}
-              {canWrite && (
-                <button
-                  type="button"
-                  onClick={() => setAddingList(true)}
-                  className="h-8 inline-flex items-center bg-brand-primary border border-brand-primary-hover px-3 text-xs font-semibold text-white whitespace-nowrap shrink-0 cursor-pointer shadow-block-xs"
-                >
-                  + List
-                </button>
-              )}
-            </div>
-
-            {addingList && canWrite ? (
-              <form
-                onSubmit={handleAddList}
-                className="bg-surface-modal p-3.5 space-y-3 shadow-block-md border border-border-light"
-              >
-                <input
-                  type="text"
-                  value={newListTitle}
-                  onChange={(e) => setNewListTitle(e.target.value)}
-                  placeholder="Enter list title..."
-                  autoFocus
-                  required
-                  className="w-full h-9 border-2 border-brand-action px-3 text-xs text-text-primary focus:outline-none"
-                />
-                <div className="grid grid-cols-6 gap-2 w-fit">
-                  {LIST_COLOR_PRESETS.map((p) => (
+          {!isDesktopViewport ? (
+            /* MOBILE (< md): Single-column List Switcher */
+            <div className="flex-1 flex flex-col overflow-hidden px-3 py-3 gap-3">
+              <div className="flex items-center gap-2 overflow-x-auto pb-1 shrink-0">
+                {orderedLists.map((l) => {
+                  const count = cardsByList.get(l.id)?.length ?? 0;
+                  const selected = l.id === mobileListId;
+                  return (
                     <button
-                      key={p.hex}
+                      key={l.id}
                       type="button"
-                      title={p.name}
-                      onClick={() => setNewListColor(p.hex)}
-                      className={`h-6 w-6 border cursor-pointer ${
-                        newListColor === p.hex ? 'ring-2 ring-brand-action ring-offset-1' : ''
+                      onClick={() => setMobileListId(l.id)}
+                      className={`h-8 inline-flex items-center px-3 text-xs font-semibold whitespace-nowrap border transition-colors cursor-pointer shadow-block-xs ${
+                        selected
+                          ? 'bg-brand-primary border-brand-primary-hover text-white'
+                          : 'bg-board-control-bg border-board-control-border text-text-board hover:bg-board-control-hover'
                       }`}
-                      style={{ backgroundColor: p.hex, borderColor: p.border }}
-                    />
-                  ))}
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="submit"
-                    className="h-8 inline-flex items-center justify-center bg-brand-primary border border-brand-primary-hover px-3.5 text-xs font-medium text-white cursor-pointer shadow-block-xs"
-                  >
-                    Add list
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setAddingList(false)}
-                    className="h-8 w-8 inline-flex items-center justify-center border border-border-light bg-surface-subtle text-text-secondary hover:bg-surface-hover cursor-pointer"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                </div>
-              </form>
-            ) : activeMobileList ? (
-              <div className="flex-1 overflow-y-auto">
-                <KanbanColumn
-                  list={activeMobileList}
-                  cards={cardsByList.get(activeMobileList.id) ?? []}
-                  cardMetaMap={cardMetaMap}
-                  canWrite={canWrite}
-                  dropIndicatorIndex={
-                    dropIndicator?.listId === activeMobileList.id ? dropIndicator.index : null
-                  }
-                  fullWidthMobile
-                  onOpenCard={openCard}
-                  onCreateCard={handleCreateCard}
-                  onDuplicateCard={(cardId) => handleDuplicateCard(cardId)}
-                  onRenameList={(listId, title) =>
-                    boardSync.enqueueOp('LIST_UPDATED', { listId, title }).then(() => undefined)
-                  }
-                  onChangeListColor={(listId, color) =>
-                    boardSync.enqueueOp('LIST_UPDATED', { listId, color }).then(() => undefined)
-                  }
-                  onDeleteList={(listId) =>
-                    boardSync.enqueueOp('LIST_DELETED', { listId }).then(() => undefined)
-                  }
-                />
-              </div>
-            ) : (
-              <div className="flex-1 flex items-center justify-center text-xs text-text-board-muted">
-                No lists yet. Tap &ldquo;+ List&rdquo; to create your first column.
-              </div>
-            )}
-          </div>
-
-          {/* DESKTOP (>= md): Horizontal Kanban Canvas */}
-          <div
-            ref={boardCanvasRef}
-            onMouseDown={handleCanvasMouseDown}
-            className={`hidden md:flex flex-1 items-start gap-4 overflow-x-auto px-5 py-4 board-scroll ${
-              isPanningCanvas ? 'cursor-grabbing select-none' : 'cursor-grab'
-            }`}
-          >
-            <SortableContext
-              items={orderedLists.map((l) => `list:${l.id}`)}
-              strategy={horizontalListSortingStrategy}
-            >
-              {orderedLists.map((list) => (
-                <KanbanColumn
-                  key={list.id}
-                  list={list}
-                  cards={cardsByList.get(list.id) ?? []}
-                  cardMetaMap={cardMetaMap}
-                  canWrite={canWrite}
-                  dropIndicatorIndex={
-                    dropIndicator?.listId === list.id ? dropIndicator.index : null
-                  }
-                  onOpenCard={openCard}
-                  onCreateCard={handleCreateCard}
-                  onDuplicateCard={(cardId) => handleDuplicateCard(cardId)}
-                  onRenameList={(listId, title) =>
-                    boardSync.enqueueOp('LIST_UPDATED', { listId, title }).then(() => undefined)
-                  }
-                  onChangeListColor={(listId, color) =>
-                    boardSync.enqueueOp('LIST_UPDATED', { listId, color }).then(() => undefined)
-                  }
-                  onDeleteList={(listId) =>
-                    boardSync.enqueueOp('LIST_DELETED', { listId }).then(() => undefined)
-                  }
-                />
-              ))}
-            </SortableContext>
-
-            {/* Ghost "+ Add another list" column / Inline composer */}
-            {canWrite && (
-              <div className="w-[292px] shrink-0">
-                {addingList ? (
-                  <form
-                    onSubmit={handleAddList}
-                    className="bg-surface-modal p-3.5 space-y-3 shadow-block-md border border-border-light"
-                  >
-                    <input
-                      type="text"
-                      value={newListTitle}
-                      onChange={(e) => setNewListTitle(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Escape') {
-                          setAddingList(false);
-                          setNewListTitle('');
-                        }
-                      }}
-                      placeholder="Enter list title..."
-                      autoFocus
-                      required
-                      className="w-full h-9 border-2 border-brand-action px-3 text-xs text-text-primary placeholder:text-text-muted focus:outline-none"
-                    />
-                    <div>
-                      <p className="text-[10px] font-semibold uppercase tracking-wider text-text-muted mb-2">
-                        List Color
-                      </p>
-                      <div className="grid grid-cols-6 gap-2 w-fit">
-                        {LIST_COLOR_PRESETS.map((p) => (
-                          <button
-                            key={p.hex}
-                            type="button"
-                            title={p.name}
-                            onClick={() => setNewListColor(p.hex)}
-                            className={`h-6 w-6 border cursor-pointer transition-transform hover:scale-105 ${
-                              newListColor === p.hex
-                                ? 'ring-2 ring-brand-action ring-offset-1'
-                                : ''
-                            }`}
-                            style={{ backgroundColor: p.hex, borderColor: p.border }}
-                          />
-                        ))}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="submit"
-                        disabled={!newListTitle.trim()}
-                        className="h-8 inline-flex items-center justify-center bg-brand-primary border border-brand-primary-hover px-3.5 text-xs font-medium text-white hover:bg-brand-primary-hover disabled:opacity-50 cursor-pointer shadow-block-xs"
-                      >
-                        Add list
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAddingList(false);
-                          setNewListTitle('');
-                        }}
-                        aria-label="Cancel add list"
-                        className="h-8 w-8 inline-flex items-center justify-center border border-border-light bg-surface-subtle text-text-secondary hover:bg-surface-hover cursor-pointer"
-                      >
-                        <X className="h-4 w-4" />
-                      </button>
-                    </div>
-                  </form>
-                ) : (
+                    >
+                      {l.title} ({count})
+                    </button>
+                  );
+                })}
+                {canWrite && (
                   <button
                     type="button"
                     onClick={() => setAddingList(true)}
-                    className="w-[260px] h-10 flex items-center gap-2 bg-board-control-bg hover:bg-board-control-hover border border-board-control-border px-4 text-xs font-medium text-text-board transition-colors cursor-pointer shadow-block-sm"
+                    className="h-8 inline-flex items-center bg-brand-primary border border-brand-primary-hover px-3 text-xs font-semibold text-white whitespace-nowrap shrink-0 cursor-pointer shadow-block-xs"
                   >
-                    <Plus className="h-4 w-4" />
-                    {orderedLists.length > 0 ? 'Add another list' : 'Add a list'}
+                    + List
                   </button>
                 )}
               </div>
-            )}
-          </div>
+
+              {addingList && canWrite ? (
+                <form
+                  onSubmit={handleAddList}
+                  className="bg-surface-modal p-3.5 space-y-3 shadow-block-md border border-border-light"
+                >
+                  <input
+                    type="text"
+                    value={newListTitle}
+                    onChange={(e) => setNewListTitle(e.target.value)}
+                    placeholder="Enter list title..."
+                    autoFocus
+                    required
+                    className="w-full h-9 border-2 border-brand-action px-3 text-xs text-text-primary focus:outline-none"
+                  />
+                  <div className="grid grid-cols-6 gap-2 w-fit">
+                    {LIST_COLOR_PRESETS.map((p) => (
+                      <button
+                        key={p.hex}
+                        type="button"
+                        title={p.name}
+                        onClick={() => setNewListColor(p.hex)}
+                        className={`h-6 w-6 border cursor-pointer ${
+                          newListColor === p.hex ? 'ring-2 ring-brand-action ring-offset-1' : ''
+                        }`}
+                        style={{ backgroundColor: p.hex, borderColor: p.border }}
+                      />
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="submit"
+                      className="h-8 inline-flex items-center justify-center bg-brand-primary border border-brand-primary-hover px-3.5 text-xs font-medium text-white cursor-pointer shadow-block-xs"
+                    >
+                      Add list
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAddingList(false)}
+                      className="h-8 w-8 inline-flex items-center justify-center border border-border-light bg-surface-subtle text-text-secondary hover:bg-surface-hover cursor-pointer"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                </form>
+              ) : activeMobileList ? (
+                <div className="flex-1 overflow-y-auto">
+                  <KanbanColumn
+                    list={activeMobileList}
+                    cards={cardsByList.get(activeMobileList.id) ?? []}
+                    cardMetaMap={cardMetaMap}
+                    canWrite={canWrite}
+                    dropIndicatorIndex={
+                      dropIndicator?.listId === activeMobileList.id ? dropIndicator.index : null
+                    }
+                    fullWidthMobile
+                    onOpenCard={openCard}
+                    onCreateCard={handleCreateCard}
+                    onDuplicateCard={(cardId) => handleDuplicateCard(cardId)}
+                    onRenameList={(listId, title) =>
+                      boardSync.enqueueOp('LIST_UPDATED', { listId, title }).then(() => undefined)
+                    }
+                    onChangeListColor={(listId, color) =>
+                      boardSync.enqueueOp('LIST_UPDATED', { listId, color }).then(() => undefined)
+                    }
+                    onDeleteList={(listId) =>
+                      boardSync.enqueueOp('LIST_DELETED', { listId }).then(() => undefined)
+                    }
+                  />
+                </div>
+              ) : (
+                <div className="flex-1 flex items-center justify-center text-xs text-text-board-muted">
+                  No lists yet. Tap &ldquo;+ List&rdquo; to create your first column.
+                </div>
+              )}
+            </div>
+          ) : (
+            /* DESKTOP (>= md): Horizontal Kanban Canvas */
+            <div
+              ref={boardCanvasRef}
+              onMouseDown={handleCanvasMouseDown}
+              className={`flex flex-1 items-start gap-4 overflow-x-auto px-5 py-4 board-scroll ${
+                isPanningCanvas ? 'cursor-grabbing select-none' : 'cursor-grab'
+              }`}
+            >
+              <SortableContext
+                items={orderedLists.map((l) => `list:${l.id}`)}
+                strategy={horizontalListSortingStrategy}
+              >
+                {orderedLists.map((list) => (
+                  <KanbanColumn
+                    key={list.id}
+                    list={list}
+                    cards={cardsByList.get(list.id) ?? []}
+                    cardMetaMap={cardMetaMap}
+                    canWrite={canWrite}
+                    dropIndicatorIndex={
+                      dropIndicator?.listId === list.id ? dropIndicator.index : null
+                    }
+                    onOpenCard={openCard}
+                    onCreateCard={handleCreateCard}
+                    onDuplicateCard={(cardId) => handleDuplicateCard(cardId)}
+                    onRenameList={(listId, title) =>
+                      boardSync.enqueueOp('LIST_UPDATED', { listId, title }).then(() => undefined)
+                    }
+                    onChangeListColor={(listId, color) =>
+                      boardSync.enqueueOp('LIST_UPDATED', { listId, color }).then(() => undefined)
+                    }
+                    onDeleteList={(listId) =>
+                      boardSync.enqueueOp('LIST_DELETED', { listId }).then(() => undefined)
+                    }
+                  />
+                ))}
+              </SortableContext>
+
+              {/* Ghost "+ Add another list" column / Inline composer */}
+              {canWrite && (
+                <div className="w-[292px] shrink-0">
+                  {addingList ? (
+                    <form
+                      onSubmit={handleAddList}
+                      className="bg-surface-modal p-3.5 space-y-3 shadow-block-md border border-border-light"
+                    >
+                      <input
+                        type="text"
+                        value={newListTitle}
+                        onChange={(e) => setNewListTitle(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Escape') {
+                            setAddingList(false);
+                            setNewListTitle('');
+                          }
+                        }}
+                        placeholder="Enter list title..."
+                        autoFocus
+                        required
+                        className="w-full h-9 border-2 border-brand-action px-3 text-xs text-text-primary placeholder:text-text-muted focus:outline-none"
+                      />
+                      <div>
+                        <p className="text-[10px] font-semibold uppercase tracking-wider text-text-muted mb-2">
+                          List Color
+                        </p>
+                        <div className="grid grid-cols-6 gap-2 w-fit">
+                          {LIST_COLOR_PRESETS.map((p) => (
+                            <button
+                              key={p.hex}
+                              type="button"
+                              title={p.name}
+                              onClick={() => setNewListColor(p.hex)}
+                              className={`h-6 w-6 border cursor-pointer transition-transform hover:scale-105 ${
+                                newListColor === p.hex
+                                  ? 'ring-2 ring-brand-action ring-offset-1'
+                                  : ''
+                              }`}
+                              style={{ backgroundColor: p.hex, borderColor: p.border }}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="submit"
+                          disabled={!newListTitle.trim()}
+                          className="h-8 inline-flex items-center justify-center bg-brand-primary border border-brand-primary-hover px-3.5 text-xs font-medium text-white hover:bg-brand-primary-hover disabled:opacity-50 cursor-pointer shadow-block-xs"
+                        >
+                          Add list
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAddingList(false);
+                            setNewListTitle('');
+                          }}
+                          aria-label="Cancel add list"
+                          className="h-8 w-8 inline-flex items-center justify-center border border-border-light bg-surface-subtle text-text-secondary hover:bg-surface-hover cursor-pointer"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setAddingList(true)}
+                      className="w-[260px] h-10 flex items-center gap-2 bg-board-control-bg hover:bg-board-control-hover border border-board-control-border px-4 text-xs font-medium text-text-board transition-colors cursor-pointer shadow-block-sm"
+                    >
+                      <Plus className="h-4 w-4" />
+                      {orderedLists.length > 0 ? 'Add another list' : 'Add a list'}
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* dropAnimation={null} prevents the lifted card/list from animating back to its old slot */}
           <DragOverlay dropAnimation={null}>

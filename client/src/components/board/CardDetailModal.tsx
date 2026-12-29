@@ -1,10 +1,11 @@
 import {
+  Suspense,
+  lazy,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
-  type ChangeEvent,
   type ClipboardEvent as ReactClipboardEvent,
   type DragEvent as ReactDragEvent,
   type FormEvent,
@@ -38,7 +39,6 @@ import {
   ExternalLink,
   GripVertical,
   History,
-  ImagePlus,
   LayoutList,
   Link2,
   MessageSquare,
@@ -74,7 +74,7 @@ import type { MutableOpType, OpPayloadMap } from '../../types/sync';
 import { DEFAULT_GAP, computeInsertPosition, positionAtBottom, sortByPosition } from '../../sync/position';
 import { formatCardActivity, type ActivityIconKind } from '../../ui/activityFormat';
 import {
-  INLINE_IMAGE_ACCEPT_ATTR,
+  buildInlineAttachmentImageUrl,
   buildInlineImageMarkdown,
   extractPastedImageFiles,
   normalizeInlineImageFile,
@@ -91,6 +91,9 @@ import {
 import { Avatar } from '../ui/Primitives';
 import { CardAttachmentsSection } from './CardAttachmentsSection';
 import { CardCustomFieldsSection } from './CardCustomFieldsSection';
+import type { CardMarkdownEditorHandle } from './CardMarkdownEditor';
+
+const LazyCardMarkdownEditor = lazy(() => import('./CardMarkdownEditor'));
 
 type EnqueueFn = <T extends MutableOpType>(type: T, payload: OpPayloadMap[T]) => Promise<unknown>;
 
@@ -674,14 +677,11 @@ export function CardDetailModal({
 
   // Markdown Description editing & inline image uploads
   const [editingDesc, setEditingDesc] = useState(false);
-  const [descTab, setDescTab] = useState<'write' | 'preview'>('write');
   const [descDraft, setDescDraft] = useState(card?.description ?? '');
   const [descUploadingCount, setDescUploadingCount] = useState(0);
   const [descUploadError, setDescUploadError] = useState<string | null>(null);
-  const [descDragActive, setDescDragActive] = useState(false);
-  const descRef = useRef<HTMLTextAreaElement>(null);
+  const descEditorRef = useRef<CardMarkdownEditorHandle>(null);
   const descSectionRef = useRef<HTMLElement>(null);
-  const descImageInputRef = useRef<HTMLInputElement>(null);
   const triggerAttachmentUploadRef = useRef<(() => void) | null>(null);
   const [attachmentsRefreshSeq, setAttachmentsRefreshSeq] = useState(0);
   const [inlineLightbox, setInlineLightbox] = useState<{ src: string; alt: string } | null>(null);
@@ -820,6 +820,11 @@ export function CardDetailModal({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
+        const target = e.target as HTMLElement | null;
+        if (target?.closest('.mdxeditor, .mdxeditor-popup-container')) {
+          return;
+        }
         if (inlineLightbox) {
           setInlineLightbox(null);
         } else if (popover !== 'none') {
@@ -860,7 +865,6 @@ export function CardDetailModal({
     setEditCommentUploadingCount(0);
     setDescUploadError(null);
     setCommentUploadError(null);
-    setDescDragActive(false);
     setCommentDragActive(false);
     setInlineLightbox(null);
   }, [cardId]);
@@ -943,22 +947,48 @@ export function CardDetailModal({
     await enqueueOp('CARD_UPDATED', { cardId: card.id, title: trimmed });
   }
 
-  function insertMarkdownSyntax(before: string, after = '', placeholder = '') {
-    const el = descRef.current;
-    if (!el) {
-      setDescDraft((prev) => `${prev}${before}${placeholder}${after}`);
-      return;
+  async function uploadDescriptionImage(file: File): Promise<string> {
+    if (!card) {
+      throw new Error('Card is no longer available.');
     }
-    const start = el.selectionStart;
-    const end = el.selectionEnd;
-    const selected = descDraft.slice(start, end) || placeholder;
-    const next = descDraft.slice(0, start) + before + selected + after + descDraft.slice(end);
-    setDescDraft(next);
-    requestAnimationFrame(() => {
-      el.focus();
-      const cursorPos = start + before.length + selected.length;
-      el.setSelectionRange(cursorPos, cursorPos);
-    });
+    if (!canWrite) {
+      const msg = 'Only board editors and owners can attach images.';
+      setDescUploadError(msg);
+      throw new Error(msg);
+    }
+    if (!isOnline) {
+      const msg = 'Connect to the internet to upload pasted or dropped images.';
+      setDescUploadError(msg);
+      throw new Error(msg);
+    }
+
+    const targetCardId = card.id;
+    const isStillTargetCard = () => mountedRef.current && activeCardIdRef.current === targetCardId;
+
+    setDescUploadError(null);
+    setDescUploadingCount((c) => c + 1);
+    try {
+      const { attachment } = await defaultApiClient.uploadCardAttachment(
+        board.boardId,
+        targetCardId,
+        file,
+      );
+      if (isStillTargetCard()) {
+        setAttachmentsRefreshSeq((n) => n + 1);
+      }
+      return buildInlineAttachmentImageUrl(board.boardId, targetCardId, attachment.id);
+    } catch (err) {
+      const msg =
+        err instanceof ApiError ? err.message : `Failed to upload "${file.name}".`;
+      if (isStillTargetCard()) {
+        setDescUploadError(msg);
+      }
+      throw new Error(msg);
+    } finally {
+      if (isStillTargetCard()) {
+        setDescUploadingCount((c) => Math.max(0, c - 1));
+      }
+    }
   }
 
   async function uploadInlineImagesIntoDraft(opts: {
@@ -1067,59 +1097,23 @@ export function CardDetailModal({
     }
   }
 
-  function handleDescPaste(e: ReactClipboardEvent<HTMLTextAreaElement>) {
-    const pastedImages = extractPastedImageFiles(e.clipboardData);
-    if (pastedImages.length === 0) return;
-    e.preventDefault();
-    void uploadInlineImagesIntoDraft({
-      files: pastedImages,
-      textareaRef: descRef,
-      setDraft: setDescDraft,
-      setUploadingCount: setDescUploadingCount,
-      setError: setDescUploadError,
-    });
-  }
-
-  function handleDescDrop(e: ReactDragEvent<HTMLTextAreaElement>) {
-    setDescDragActive(false);
-    const files = Array.from(e.dataTransfer?.files ?? []);
-    if (files.length === 0) return;
-    e.preventDefault();
-    e.stopPropagation();
-    void uploadInlineImagesIntoDraft({
-      files,
-      textareaRef: descRef,
-      setDraft: setDescDraft,
-      setUploadingCount: setDescUploadingCount,
-      setError: setDescUploadError,
-    });
-  }
-
-  function handleDescImageInputChange(e: ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(e.target.files ?? []);
-    e.target.value = '';
-    if (files.length === 0) return;
-    void uploadInlineImagesIntoDraft({
-      files,
-      textareaRef: descRef,
-      setDraft: setDescDraft,
-      setUploadingCount: setDescUploadingCount,
-      setError: setDescUploadError,
-    });
-  }
-
   function handleInsertAttachmentIntoDescription(att: CardAttachmentEntity) {
     if (!card || !att.isImage || !canWrite) return;
     const snippet = buildInlineImageMarkdown(att.filename, board.boardId, card.id, att.id);
-    setDescDraft((prev) => {
-      const base = editingDesc ? prev : (card.description ?? '');
-      return base.trim().length > 0 ? `${base}\n\n${snippet}` : snippet;
-    });
-    setDescTab('write');
-    setEditingDesc(true);
+    if (editingDesc && descEditorRef.current) {
+      const current = descEditorRef.current.getMarkdown();
+      const next = current.trim().length > 0 ? `${current}\n\n${snippet}` : snippet;
+      descEditorRef.current.setMarkdown(next);
+      setDescDraft(next);
+    } else {
+      const base = editingDesc ? descDraft : (card.description ?? '');
+      const next = base.trim().length > 0 ? `${base}\n\n${snippet}` : snippet;
+      setDescDraft(next);
+      setEditingDesc(true);
+    }
     requestAnimationFrame(() => {
       descSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      descRef.current?.focus();
+      descEditorRef.current?.focus();
     });
   }
 
@@ -1153,9 +1147,11 @@ export function CardDetailModal({
 
   async function saveDescription() {
     if (!card || descUploadingCount > 0) return;
+    const latestMarkdown = descEditorRef.current?.getMarkdown() ?? descDraft;
+    setDescDraft(latestMarkdown);
     await enqueueOp('CARD_UPDATED', {
       cardId: card.id,
-      description: descDraft.trim() ? descDraft : null,
+      description: latestMarkdown.trim() ? latestMarkdown : null,
     });
     setEditingDesc(false);
     setDescUploadError(null);
@@ -1608,7 +1604,8 @@ export function CardDetailModal({
                     <button
                       type="button"
                       onClick={() => {
-                        setDescTab('write');
+                        setDescDraft(card.description ?? '');
+                        setDescUploadError(null);
                         setEditingDesc(true);
                       }}
                       className="h-8 inline-flex items-center justify-center border border-border-light bg-surface-subtle px-3 text-xs font-medium text-text-primary hover:bg-surface-hover cursor-pointer shadow-block-xs"
@@ -1620,121 +1617,30 @@ export function CardDetailModal({
 
                 {editingDesc && canWrite ? (
                   <div className="space-y-2.5">
-                    <div className="border border-slate-300 overflow-hidden bg-surface-modal shadow-block-xs">
-                      {/* Editor Chrome: Write | Preview + Markdown Toolbar — all h-7 */}
-                      <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 bg-surface-subtle border-b border-border-light">
-                        <div className="inline-flex bg-surface-modal border border-border-light">
-                          <button
-                            type="button"
-                            onClick={() => setDescTab('write')}
-                            className={`h-7 px-3 text-xs font-medium cursor-pointer ${
-                              descTab === 'write'
-                                ? 'bg-brand-primary text-white'
-                                : 'text-text-secondary hover:text-text-primary'
-                            }`}
-                          >
-                            Write
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setDescTab('preview')}
-                            className={`h-7 px-3 text-xs font-medium border-l border-border-light cursor-pointer ${
-                              descTab === 'preview'
-                                ? 'bg-brand-primary text-white'
-                                : 'text-text-secondary hover:text-text-primary'
-                            }`}
-                          >
-                            Preview
-                          </button>
-                        </div>
-
-                        {descTab === 'write' && (
-                          <div className="flex flex-wrap items-center gap-1">
-                            {[
-                              { label: 'B', fn: () => insertMarkdownSyntax('**', '**', 'bold') },
-                              { label: 'I', fn: () => insertMarkdownSyntax('*', '*', 'italic') },
-                              { label: 'H', fn: () => insertMarkdownSyntax('## ', '', 'Heading') },
-                              { label: '• List', fn: () => insertMarkdownSyntax('\n- ', '', 'item') },
-                              { label: '☑ Task', fn: () => insertMarkdownSyntax('\n- [ ] ', '', 'task') },
-                              { label: '</>', fn: () => insertMarkdownSyntax('`', '`', 'code') },
-                              {
-                                label: 'Link',
-                                fn: () => insertMarkdownSyntax('[', '](https://example.com)', 'text'),
-                              },
-                            ].map((btn) => (
-                              <button
-                                key={btn.label}
-                                type="button"
-                                onClick={btn.fn}
-                                className="h-7 min-w-[28px] inline-flex items-center justify-center border border-border-light bg-surface-modal px-2 text-[11px] font-medium text-text-primary hover:bg-surface-hover cursor-pointer"
-                              >
-                                {btn.label}
-                              </button>
-                            ))}
-                            <input
-                              ref={descImageInputRef}
-                              type="file"
-                              multiple
-                              accept={INLINE_IMAGE_ACCEPT_ATTR}
-                              onChange={handleDescImageInputChange}
-                              className="hidden"
-                            />
-                            <button
-                              type="button"
-                              disabled={!isOnline || descUploadingCount > 0}
-                              onClick={() => descImageInputRef.current?.click()}
-                              title={
-                                isOnline
-                                  ? 'Insert image (PNG, JPG, WebP, GIF)'
-                                  : 'Connect to upload images'
-                              }
-                              className="h-7 inline-flex items-center justify-center gap-1 border border-border-light bg-surface-modal px-2 text-[11px] font-medium text-text-primary hover:bg-surface-hover disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
-                            >
-                              <ImagePlus className="h-3.5 w-3.5 text-brand-primary" />
-                              <span>Image</span>
-                            </button>
+                    <div className="border border-border-light bg-surface-modal shadow-block-xs">
+                      <Suspense
+                        fallback={
+                          <div className="p-4 min-h-[180px] text-xs text-text-muted flex items-center justify-center">
+                            Loading editor...
                           </div>
-                        )}
-                      </div>
-
-                      {descTab === 'write' ? (
-                        <textarea
-                          ref={descRef}
-                          rows={6}
-                          value={descDraft}
-                          onChange={(e) => setDescDraft(e.target.value)}
-                          onPaste={handleDescPaste}
-                          onDragOver={(e) => {
-                            if (canWrite && isOnline && e.dataTransfer?.types?.includes('Files')) {
-                              e.preventDefault();
-                              setDescDragActive(true);
-                            }
-                          }}
-                          onDragLeave={() => setDescDragActive(false)}
-                          onDrop={handleDescDrop}
-                          placeholder="Add a detailed description in Markdown (paste or drop images when online)..."
-                          autoFocus
-                          className={`w-full p-3 font-mono text-xs text-text-primary placeholder:text-text-muted focus:outline-none resize-y transition-colors ${
-                            descDragActive ? 'bg-teal-50/70 ring-2 ring-inset ring-brand-action' : ''
-                          }`}
+                        }
+                      >
+                        <LazyCardMarkdownEditor
+                          ref={descEditorRef}
+                          initialMarkdown={descDraft}
+                          isOnline={isOnline}
+                          uploadingCount={descUploadingCount}
+                          onChange={setDescDraft}
+                          onUploadImage={uploadDescriptionImage}
+                          onUploadError={setDescUploadError}
+                          onRequestSave={() => void saveDescription()}
                         />
-                      ) : (
-                        <div className="p-3 min-h-[132px]">
-                          {descDraft.trim() ? (
-                            <SafeMarkdown
-                              content={descDraft}
-                              onOpenImage={(src, alt) => setInlineLightbox({ src, alt })}
-                            />
-                          ) : (
-                            <p className="text-xs italic text-text-muted">Nothing to preview yet.</p>
-                          )}
-                        </div>
-                      )}
+                      </Suspense>
 
                       <div className="px-3 py-1.5 bg-surface-subtle border-t border-border-light text-[11px] text-text-muted flex flex-wrap items-center justify-between gap-2">
                         <span>
-                          Markdown supported · Paste or drop PNG/JPG/WebP/GIF images when online ·
-                          Raw HTML disabled
+                          Rich Markdown editor · Type #, -, &gt;, ``` or toggle Source · Paste or
+                          drop images when online · Ctrl/⌘+Enter to save
                         </span>
                         {descUploadingCount > 0 && (
                           <span className="font-medium text-brand-primary">
@@ -1785,7 +1691,8 @@ export function CardDetailModal({
                   <div
                     onClick={() => {
                       if (canWrite) {
-                        setDescTab('write');
+                        setDescDraft(card.description ?? '');
+                        setDescUploadError(null);
                         setEditingDesc(true);
                       }
                     }}
@@ -1803,7 +1710,8 @@ export function CardDetailModal({
                     type="button"
                     disabled={!canWrite}
                     onClick={() => {
-                      setDescTab('write');
+                      setDescDraft(card.description ?? '');
+                      setDescUploadError(null);
                       setEditingDesc(true);
                     }}
                     className="w-full text-left bg-surface-subtle border border-dashed border-border-light p-3.5 text-xs text-text-muted hover:bg-surface-hover disabled:cursor-default cursor-pointer"

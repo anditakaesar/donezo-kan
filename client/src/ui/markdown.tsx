@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ImageOff } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import { isInlineAttachmentImageUrl } from './attachments';
 
 const ALLOWED_PROTOCOLS = new Set(['http:', 'https:', 'mailto:']);
@@ -106,6 +107,7 @@ export function SafeMarkdown({ content, className, onOpenImage }: SafeMarkdownPr
   return (
     <div className={className ? `md-prose ${className}` : 'md-prose'}>
       <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
         urlTransform={(url) => sanitizeMarkdownUrl(url)}
         components={{
           a: ({ href, children, node: _node, ...props }) => {
