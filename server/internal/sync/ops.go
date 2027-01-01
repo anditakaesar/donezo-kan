@@ -327,6 +327,7 @@ func authorizeOpType(access model.BoardAccess, opType model.BoardEventType) erro
 		// Author/owner check runs after locking the target comment row inside the handler.
 		return nil
 	case model.EventListCreated, model.EventListUpdated, model.EventListMoved, model.EventListDeleted,
+		model.EventListCardsArchived,
 		model.EventCardCreated, model.EventCardDuplicated, model.EventCardUpdated, model.EventCardMoved, model.EventCardDeleted,
 		model.EventCardArchived, model.EventCardUnarchived,
 		model.EventLabelCreated, model.EventLabelUpdated, model.EventLabelDeleted,
@@ -356,6 +357,8 @@ func (s *Service) dispatchOp(ctx context.Context, tx pgx.Tx, oc opContext, opTyp
 		return handleListMoved(ctx, tx, oc, raw)
 	case model.EventListDeleted:
 		return handleListDeleted(ctx, tx, oc, raw)
+	case model.EventListCardsArchived:
+		return handleListCardsArchived(ctx, tx, oc, raw)
 
 	case model.EventCardCreated:
 		return handleCardCreated(ctx, tx, oc, raw)

@@ -1237,3 +1237,174 @@ func TestCardDuplicatedAtomicOfflineFirst(t *testing.T) {
 		t.Fatalf("expected 1 CARD_DUPLICATED activity in moves category, got %+v err=%v", actPage, err)
 	}
 }
+
+func TestDoneListsAutoCompleteAndBulkArchive(t *testing.T) {
+	pool, _, svc, projSvc := setupSyncTestEnv(t)
+	ctx := context.Background()
+
+	baseNow := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	svc.now = func() time.Time { return baseNow }
+	hlcAt := func(offset int64) string {
+		return hlc.HLC{WallMs: baseNow.UnixMilli() + offset, Counter: 0}.String()
+	}
+
+	owner := createSyncTestUser(t, pool, "done-owner@example.com", "Owner")
+	viewer := createSyncTestUser(t, pool, "done-viewer@example.com", "Viewer")
+	proj, err := projSvc.CreateProject(ctx, owner, "Done Lists Proj", nil)
+	if err != nil {
+		t.Fatalf("CreateProject: %v", err)
+	}
+	board, err := projSvc.CreateBoard(ctx, owner, proj.ID, "Sprint Board")
+	if err != nil {
+		t.Fatalf("CreateBoard: %v", err)
+	}
+	if _, err := projSvc.UpsertBoardMember(ctx, owner, board.ID, &viewer, "", model.BoardRoleViewer, false); err != nil {
+		t.Fatalf("UpsertBoardMember: %v", err)
+	}
+
+	cid := uuid.New()
+	todoListID := uuid.New()
+	doneList1ID := uuid.New()
+	doneList2ID := uuid.New()
+	cardWithDue := uuid.New()
+	cardNoDue := uuid.New()
+	concurrentCard := uuid.New()
+	dueAt := baseNow.Add(48 * time.Hour).Truncate(time.Second)
+
+	setupOps := []model.OpRequest{
+		{OpID: uuid.New(), ClientID: cid, Type: model.EventListCreated, HLC: hlcAt(1), Payload: mustRaw(t, map[string]any{"listId": todoListID, "title": "Todo", "position": 65536.0})},
+		{OpID: uuid.New(), ClientID: cid, Type: model.EventListCreated, HLC: hlcAt(2), Payload: mustRaw(t, map[string]any{"listId": doneList1ID, "title": "Done", "position": 131072.0})},
+		{OpID: uuid.New(), ClientID: cid, Type: model.EventListCreated, HLC: hlcAt(3), Payload: mustRaw(t, map[string]any{"listId": doneList2ID, "title": "Shipped", "position": 196608.0})},
+		// Mark both Done lists independently (multiple Done lists supported).
+		{OpID: uuid.New(), ClientID: cid, Type: model.EventListUpdated, HLC: hlcAt(4), Payload: mustRaw(t, map[string]any{"listId": doneList1ID, "isDone": true})},
+		{OpID: uuid.New(), ClientID: cid, Type: model.EventListUpdated, HLC: hlcAt(5), Payload: mustRaw(t, map[string]any{"listId": doneList2ID, "isDone": true})},
+		{OpID: uuid.New(), ClientID: cid, Type: model.EventCardCreated, HLC: hlcAt(6), Payload: mustRaw(t, map[string]any{"cardId": cardWithDue, "listId": todoListID, "title": "With Due", "dueDate": dueAt, "position": 65536.0})},
+		{OpID: uuid.New(), ClientID: cid, Type: model.EventCardCreated, HLC: hlcAt(7), Payload: mustRaw(t, map[string]any{"cardId": cardNoDue, "listId": todoListID, "title": "No Due", "position": 131072.0})},
+	}
+	for _, op := range setupOps {
+		r, err := svc.ApplyOp(ctx, board.ID, owner, op)
+		if err != nil || r.Won == nil || !*r.Won {
+			t.Fatalf("setup op %s failed: res=%+v err=%v", op.Type, r, err)
+		}
+	}
+
+	// Verify both Done lists persisted in snapshot.
+	snap, err := svc.GetBoardSnapshot(ctx, board.ID, owner)
+	if err != nil {
+		t.Fatalf("GetBoardSnapshot: %v", err)
+	}
+	doneCount := 0
+	for _, l := range snap.Lists {
+		if l.IsDone {
+			doneCount++
+		}
+	}
+	if doneCount != 2 {
+		t.Fatalf("expected 2 done lists in snapshot, got %d (%+v)", doneCount, snap.Lists)
+	}
+
+	// Moving cardWithDue into Done list auto-sets isDueCompleted = true and logs DUE_COMPLETED_CHANGED.
+	r, err := svc.ApplyOp(ctx, board.ID, owner, model.OpRequest{
+		OpID: uuid.New(), ClientID: cid, Type: model.EventCardMoved, HLC: hlcAt(10),
+		Payload: mustRaw(t, map[string]any{"cardId": cardWithDue, "listId": doneList1ID, "position": 65536.0}),
+	})
+	if err != nil || r.Won == nil || !*r.Won {
+		t.Fatalf("move cardWithDue into Done list failed: %+v err=%v", r, err)
+	}
+	// Moving cardNoDue into Done list keeps isDueCompleted = false.
+	if r, err := svc.ApplyOp(ctx, board.ID, owner, model.OpRequest{
+		OpID: uuid.New(), ClientID: cid, Type: model.EventCardMoved, HLC: hlcAt(11),
+		Payload: mustRaw(t, map[string]any{"cardId": cardNoDue, "listId": doneList1ID, "position": 131072.0}),
+	}); err != nil || r.Won == nil || !*r.Won {
+		t.Fatalf("move cardNoDue into Done list failed: %+v err=%v", r, err)
+	}
+
+	snap, err = svc.GetBoardSnapshot(ctx, board.ID, owner)
+	if err != nil {
+		t.Fatalf("GetBoardSnapshot after moves: %v", err)
+	}
+	for _, c := range snap.Cards {
+		if c.ID == cardWithDue && !c.IsDueCompleted {
+			t.Fatalf("expected cardWithDue.IsDueCompleted=true after moving into Done list")
+		}
+		if c.ID == cardNoDue && c.IsDueCompleted {
+			t.Fatalf("expected cardNoDue.IsDueCompleted=false when dueDate is nil")
+		}
+	}
+
+	// Verify DUE_COMPLETED_CHANGED activity was recorded on cardWithDue.
+	actPage, err := svc.ListCardActivities(ctx, board.ID, cardWithDue, owner, "all", 10, "")
+	if err != nil {
+		t.Fatalf("ListCardActivities: %v", err)
+	}
+	foundDueAct := false
+	for _, a := range actPage.Activities {
+		if a.Action == model.ActivityDueCompletedChanged {
+			foundDueAct = true
+		}
+	}
+	if !foundDueAct {
+		t.Fatalf("expected ActivityDueCompletedChanged on cardWithDue, got %+v", actPage.Activities)
+	}
+
+	// Moving cardWithDue back out to non-Done list leaves isDueCompleted = true.
+	if r, err := svc.ApplyOp(ctx, board.ID, owner, model.OpRequest{
+		OpID: uuid.New(), ClientID: cid, Type: model.EventCardMoved, HLC: hlcAt(12),
+		Payload: mustRaw(t, map[string]any{"cardId": cardWithDue, "listId": todoListID, "position": 65536.0}),
+	}); err != nil || r.Won == nil || !*r.Won {
+		t.Fatalf("move cardWithDue back to Todo failed: %+v err=%v", r, err)
+	}
+	snap, _ = svc.GetBoardSnapshot(ctx, board.ID, owner)
+	for _, c := range snap.Cards {
+		if c.ID == cardWithDue && !c.IsDueCompleted {
+			t.Fatalf("expected cardWithDue.IsDueCompleted to remain true after moving out of Done list")
+		}
+	}
+	// Move cardWithDue back into doneList1ID and add concurrentCard so we can test explicit cardIds bulk archive.
+	for i, op := range []model.OpRequest{
+		{OpID: uuid.New(), ClientID: cid, Type: model.EventCardMoved, HLC: hlcAt(13), Payload: mustRaw(t, map[string]any{"cardId": cardWithDue, "listId": doneList1ID, "position": 65536.0})},
+		{OpID: uuid.New(), ClientID: cid, Type: model.EventCardCreated, HLC: hlcAt(14), Payload: mustRaw(t, map[string]any{"cardId": concurrentCard, "listId": doneList1ID, "title": "Just arrived", "position": 196608.0})},
+	} {
+		if r, err := svc.ApplyOp(ctx, board.ID, owner, op); err != nil || r.Won == nil || !*r.Won {
+			t.Fatalf("prep op %d failed: %+v err=%v", i, r, err)
+		}
+	}
+
+	// Viewer cannot bulk-archive.
+	if _, err := svc.ApplyOp(ctx, board.ID, viewer, model.OpRequest{
+		OpID: uuid.New(), ClientID: cid, Type: model.EventListCardsArchived, HLC: hlcAt(15),
+		Payload: mustRaw(t, map[string]any{"listId": doneList1ID, "cardIds": []uuid.UUID{cardWithDue}}),
+	}); !errors.Is(err, ErrForbiddenBoardWrite) {
+		t.Fatalf("expected ErrForbiddenBoardWrite for viewer LIST_CARDS_ARCHIVED, got %v", err)
+	}
+
+	// Bulk-archiving a non-Done list loses with LWW_STALE.
+	if r, err := svc.ApplyOp(ctx, board.ID, owner, model.OpRequest{
+		OpID: uuid.New(), ClientID: cid, Type: model.EventListCardsArchived, HLC: hlcAt(16),
+		Payload: mustRaw(t, map[string]any{"listId": todoListID, "cardIds": []uuid.UUID{cardWithDue}}),
+	}); err != nil || r.Won == nil || *r.Won || r.Reason != ReasonLWWStale {
+		t.Fatalf("expected LWW_STALE bulk-archiving non-Done list, got %+v err=%v", r, err)
+	}
+
+	// Atomic bulk archive of [cardWithDue, cardNoDue] leaves concurrentCard active in doneList1ID.
+	bulkRes, err := svc.ApplyOp(ctx, board.ID, owner, model.OpRequest{
+		OpID: uuid.New(), ClientID: cid, Type: model.EventListCardsArchived, HLC: hlcAt(17),
+		Payload: mustRaw(t, map[string]any{"listId": doneList1ID, "cardIds": []uuid.UUID{cardWithDue, cardNoDue}}),
+	})
+	if err != nil || bulkRes.Won == nil || !*bulkRes.Won || len(bulkRes.Events) != 1 || bulkRes.Events[0].Type != model.EventListCardsArchived {
+		t.Fatalf("LIST_CARDS_ARCHIVED failed: res=%+v err=%v", bulkRes, err)
+	}
+
+	snap, err = svc.GetBoardSnapshot(ctx, board.ID, owner)
+	if err != nil {
+		t.Fatalf("GetBoardSnapshot after bulk archive: %v", err)
+	}
+	if len(snap.Cards) != 1 || snap.Cards[0].ID != concurrentCard {
+		t.Fatalf("expected only concurrentCard to remain active, got %+v", snap.Cards)
+	}
+
+	archivedPage, err := svc.ListArchivedCards(ctx, board.ID, owner, "", 20, "")
+	if err != nil || archivedPage.Total != 2 {
+		t.Fatalf("expected 2 archived cards after bulk archive, got %+v err=%v", archivedPage, err)
+	}
+}

@@ -141,8 +141,9 @@ func (s *Service) GetBoardSnapshot(ctx context.Context, boardID, callerUserID uu
 
 func loadLists(ctx context.Context, tx pgx.Tx, boardID uuid.UUID, dst *[]model.List) error {
 	rows, err := tx.Query(ctx, `
-		SELECT id, board_id, title, color, position,
-		       placement_hlc, placement_actor_id, title_hlc, title_actor_id, color_hlc, color_actor_id,
+		SELECT id, board_id, title, color, is_done, position,
+		       placement_hlc, placement_actor_id, title_hlc, title_actor_id,
+		       color_hlc, color_actor_id, is_done_hlc, is_done_actor_id,
 		       created_at, updated_at, deleted_at
 		FROM lists
 		WHERE board_id = $1 AND deleted_at IS NULL AND is_archive = false
@@ -154,10 +155,11 @@ func loadLists(ctx context.Context, tx pgx.Tx, boardID uuid.UUID, dst *[]model.L
 	defer rows.Close()
 	for rows.Next() {
 		var l model.List
-		var pHLC, tHLC, cHLC int64
+		var pHLC, tHLC, cHLC, dHLC int64
 		if err := rows.Scan(
-			&l.ID, &l.BoardID, &l.Title, &l.Color, &l.Position,
-			&pHLC, &l.PlacementActorID, &tHLC, &l.TitleActorID, &cHLC, &l.ColorActorID,
+			&l.ID, &l.BoardID, &l.Title, &l.Color, &l.IsDone, &l.Position,
+			&pHLC, &l.PlacementActorID, &tHLC, &l.TitleActorID,
+			&cHLC, &l.ColorActorID, &dHLC, &l.IsDoneActorID,
 			&l.CreatedAt, &l.UpdatedAt, &l.DeletedAt,
 		); err != nil {
 			return fmt.Errorf("scan list: %w", err)
@@ -165,6 +167,7 @@ func loadLists(ctx context.Context, tx pgx.Tx, boardID uuid.UUID, dst *[]model.L
 		l.PlacementHLC, _ = hlc.FormatPacked(pHLC)
 		l.TitleHLC, _ = hlc.FormatPacked(tHLC)
 		l.ColorHLC, _ = hlc.FormatPacked(cHLC)
+		l.IsDoneHLC, _ = hlc.FormatPacked(dHLC)
 		*dst = append(*dst, l)
 	}
 	return rows.Err()

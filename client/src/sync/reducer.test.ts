@@ -74,6 +74,9 @@ describe('reducer', () => {
           titleActorId: ACTOR_ID,
           colorHlc: HLC1,
           colorActorId: ACTOR_ID,
+          isDone: false,
+          isDoneHlc: HLC1,
+          isDoneActorId: ACTOR_ID,
           createdAt: ISO,
           updatedAt: ISO,
         },
@@ -94,6 +97,9 @@ describe('reducer', () => {
           titleActorId: ACTOR_ID,
           colorHlc: HLC1,
           colorActorId: ACTOR_ID,
+          isDone: false,
+          isDoneHlc: HLC1,
+          isDoneActorId: ACTOR_ID,
           createdAt: ISO,
           updatedAt: ISO,
         },
@@ -457,6 +463,9 @@ describe('reducer', () => {
           titleActorId: ACTOR_ID,
           colorHlc: HLC1,
           colorActorId: ACTOR_ID,
+          isDone: false,
+          isDoneHlc: HLC1,
+          isDoneActorId: ACTOR_ID,
           createdAt: ISO,
           updatedAt: ISO,
         },
@@ -494,6 +503,9 @@ describe('reducer', () => {
           titleActorId: ACTOR_ID,
           colorHlc: HLC1,
           colorActorId: ACTOR_ID,
+          isDone: false,
+          isDoneHlc: HLC1,
+          isDoneActorId: ACTOR_ID,
           createdAt: ISO,
           updatedAt: ISO,
         },
@@ -513,6 +525,9 @@ describe('reducer', () => {
           titleActorId: ACTOR_ID,
           colorHlc: HLC1,
           colorActorId: ACTOR_ID,
+          isDone: false,
+          isDoneHlc: HLC1,
+          isDoneActorId: ACTOR_ID,
           createdAt: ISO,
           updatedAt: ISO,
         },
@@ -623,6 +638,9 @@ describe('reducer', () => {
           titleActorId: ACTOR_ID,
           colorHlc: HLC1,
           colorActorId: ACTOR_ID,
+          isDone: false,
+          isDoneHlc: HLC1,
+          isDoneActorId: ACTOR_ID,
           createdAt: ISO,
           updatedAt: ISO,
         },
@@ -754,6 +772,9 @@ describe('reducer', () => {
           titleActorId: ACTOR_ID,
           colorHlc: HLC1,
           colorActorId: ACTOR_ID,
+          isDone: false,
+          isDoneHlc: HLC1,
+          isDoneActorId: ACTOR_ID,
           createdAt: ISO,
           updatedAt: ISO,
         },
@@ -909,6 +930,9 @@ describe('reducer', () => {
           titleActorId: ACTOR_ID,
           colorHlc: HLC1,
           colorActorId: ACTOR_ID,
+          isDone: false,
+          isDoneHlc: HLC1,
+          isDoneActorId: ACTOR_ID,
           createdAt: ISO,
           updatedAt: ISO,
         },
@@ -1019,5 +1043,200 @@ describe('reducer', () => {
     expect(reconciled.tasks).toHaveLength(0);
     expect(reconciled.customFieldGroups).toHaveLength(0);
     expect(reconciled.customFields).toHaveLength(0);
+  });
+
+  it('handles Done list toggle, auto-completing due date on move into Done list, and atomic LIST_CARDS_ARCHIVED', () => {
+    let snap = baseSnapshot();
+    snap = applyServerEvent(
+      snap,
+      ev(1, 'LIST_CREATED', {
+        list: {
+          id: 'list-todo',
+          boardId: BOARD_ID,
+          title: 'Todo',
+          isDone: false,
+          position: 65536,
+          placementHlc: HLC1,
+          placementActorId: ACTOR_ID,
+          titleHlc: HLC1,
+          titleActorId: ACTOR_ID,
+          colorHlc: HLC1,
+          colorActorId: ACTOR_ID,
+          isDoneHlc: HLC1,
+          isDoneActorId: ACTOR_ID,
+          createdAt: ISO,
+          updatedAt: ISO,
+        },
+      }),
+    );
+    snap = applyServerEvent(
+      snap,
+      ev(2, 'LIST_CREATED', {
+        list: {
+          id: 'list-done',
+          boardId: BOARD_ID,
+          title: 'Done',
+          isDone: false,
+          position: 131072,
+          placementHlc: HLC1,
+          placementActorId: ACTOR_ID,
+          titleHlc: HLC1,
+          titleActorId: ACTOR_ID,
+          colorHlc: HLC1,
+          colorActorId: ACTOR_ID,
+          isDoneHlc: HLC1,
+          isDoneActorId: ACTOR_ID,
+          createdAt: ISO,
+          updatedAt: ISO,
+        },
+      }),
+    );
+    snap = applyServerEvent(
+      snap,
+      ev(3, 'CARD_CREATED', {
+        card: {
+          id: 'card-due',
+          boardId: BOARD_ID,
+          listId: 'list-todo',
+          title: 'Ship release',
+          dueDate: '2027-01-10T12:00:00Z',
+          isDueCompleted: false,
+          position: 65536,
+          placementHlc: HLC1,
+          placementActorId: ACTOR_ID,
+          titleHlc: HLC1,
+          titleActorId: ACTOR_ID,
+          descriptionHlc: HLC1,
+          descriptionActorId: ACTOR_ID,
+          startDateHlc: HLC1,
+          startDateActorId: ACTOR_ID,
+          dueDateHlc: HLC1,
+          dueDateActorId: ACTOR_ID,
+          archivedHlc: HLC1,
+          archivedActorId: ACTOR_ID,
+          createdAt: ISO,
+          updatedAt: ISO,
+        },
+      }),
+    );
+    snap = applyServerEvent(
+      snap,
+      ev(4, 'CARD_CREATED', {
+        card: {
+          id: 'card-nodue',
+          boardId: BOARD_ID,
+          listId: 'list-todo',
+          title: 'No due date',
+          dueDate: null,
+          isDueCompleted: false,
+          position: 131072,
+          placementHlc: HLC1,
+          placementActorId: ACTOR_ID,
+          titleHlc: HLC1,
+          titleActorId: ACTOR_ID,
+          descriptionHlc: HLC1,
+          descriptionActorId: ACTOR_ID,
+          startDateHlc: HLC1,
+          startDateActorId: ACTOR_ID,
+          dueDateHlc: HLC1,
+          dueDateActorId: ACTOR_ID,
+          archivedHlc: HLC1,
+          archivedActorId: ACTOR_ID,
+          createdAt: ISO,
+          updatedAt: ISO,
+        },
+      }),
+    );
+
+    expect(entityKindForOpType('LIST_CARDS_ARCHIVED')).toBe('list');
+
+    // Optimistically mark list-done as Done, move both cards into it, and verify auto-completion.
+    const visibleAfterMove = deriveVisibleBoard(snap, [
+      {
+        seq: 1,
+        opId: 'op-done-flag',
+        boardId: BOARD_ID,
+        clientId: CLIENT_ID,
+        actorUserId: USER_ID,
+        type: 'LIST_UPDATED',
+        hlc: '1798372800010:00000',
+        payload: { listId: 'list-done', isDone: true },
+        createdAtMs: 1798372800010,
+        attempts: 0,
+      },
+      {
+        seq: 2,
+        opId: 'op-move-due',
+        boardId: BOARD_ID,
+        clientId: CLIENT_ID,
+        actorUserId: USER_ID,
+        type: 'CARD_MOVED',
+        hlc: '1798372800011:00000',
+        payload: { cardId: 'card-due', listId: 'list-done', position: 65536 },
+        createdAtMs: 1798372800011,
+        attempts: 0,
+      },
+      {
+        seq: 3,
+        opId: 'op-move-nodue',
+        boardId: BOARD_ID,
+        clientId: CLIENT_ID,
+        actorUserId: USER_ID,
+        type: 'CARD_MOVED',
+        hlc: '1798372800012:00000',
+        payload: { cardId: 'card-nodue', listId: 'list-done', position: 131072 },
+        createdAtMs: 1798372800012,
+        attempts: 0,
+      },
+    ]);
+
+    expect(visibleAfterMove.lists.find((l) => l.id === 'list-done')?.isDone).toBe(true);
+    expect(visibleAfterMove.cards.find((c) => c.id === 'card-due')?.isDueCompleted).toBe(true);
+    expect(visibleAfterMove.cards.find((c) => c.id === 'card-nodue')?.isDueCompleted).toBe(false);
+
+    // Moving back out of Done list leaves isDueCompleted untouched (true).
+    const visibleAfterMoveBack = deriveVisibleBoard(visibleAfterMove, [
+      {
+        seq: 4,
+        opId: 'op-move-back',
+        boardId: BOARD_ID,
+        clientId: CLIENT_ID,
+        actorUserId: USER_ID,
+        type: 'CARD_MOVED',
+        hlc: '1798372800013:00000',
+        payload: { cardId: 'card-due', listId: 'list-todo', position: 65536 },
+        createdAtMs: 1798372800013,
+        attempts: 0,
+      },
+    ]);
+    expect(visibleAfterMoveBack.cards.find((c) => c.id === 'card-due')?.isDueCompleted).toBe(true);
+
+    // Optimistic LIST_CARDS_ARCHIVED removes only the specified cardIds.
+    const visibleAfterBulk = deriveVisibleBoard(visibleAfterMove, [
+      {
+        seq: 5,
+        opId: 'op-bulk-archive',
+        boardId: BOARD_ID,
+        clientId: CLIENT_ID,
+        actorUserId: USER_ID,
+        type: 'LIST_CARDS_ARCHIVED',
+        hlc: '1798372800014:00000',
+        payload: { listId: 'list-done', cardIds: ['card-due'] },
+        createdAtMs: 1798372800014,
+        attempts: 0,
+      },
+    ]);
+    expect(visibleAfterBulk.cards.map((c) => c.id)).toEqual(['card-nodue']);
+
+    // Server event LIST_CARDS_ARCHIVED removes all archived cardIds.
+    const serverBulk = applyServerEvent(
+      visibleAfterMove,
+      ev(5, 'LIST_CARDS_ARCHIVED', {
+        listId: 'list-done',
+        cardIds: ['card-due', 'card-nodue'],
+        archivedAt: ISO,
+      }),
+    );
+    expect(serverBulk.cards).toHaveLength(0);
   });
 });

@@ -45,6 +45,7 @@ Enum board_event_type {
   LIST_UPDATED
   LIST_REBALANCED
   LIST_DELETED
+  LIST_CARDS_ARCHIVED
   CARD_CREATED
   CARD_MOVED
   CARD_UPDATED
@@ -226,6 +227,7 @@ Table lists {
   board_id uuid [not null, ref: > boards.id]
   title text [not null]
   color text [null]
+  is_done boolean [not null, default: false]
   position double [not null, default: 65536]
 
   // Packed 64-bit HLC: (wallMs << 16) | logicalCounter; actor_id = "<user_id>:<client_id>"
@@ -235,6 +237,8 @@ Table lists {
   title_actor_id text [not null]
   color_hlc bigint [not null]
   color_actor_id text [not null]
+  is_done_hlc bigint [not null, default: 0]
+  is_done_actor_id text [not null, default: '']
 
   ~timestamps
   ~soft_delete

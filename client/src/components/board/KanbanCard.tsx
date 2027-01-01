@@ -1,6 +1,19 @@
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { AlignLeft, Calendar, Check, Clock, CloudUpload, Copy, MessageSquare } from 'lucide-react';
+import {
+  AlignLeft,
+  Archive,
+  Calendar,
+  Check,
+  Clock,
+  CloudUpload,
+  Copy,
+  MessageSquare,
+  MoreHorizontal,
+  Trash2,
+} from 'lucide-react';
 import type { CardEntity, LabelEntity, MemberProfile } from '../../types/board';
 import { formatShortDueDate, getDueStatus, isLightHex } from '../../ui/presets';
 import { Avatar } from '../ui/Primitives';
@@ -18,9 +31,11 @@ export interface CardDisplayMeta {
 export function CardBody({
   card,
   meta,
+  isDoneList = false,
 }: {
   card: CardEntity;
   meta: CardDisplayMeta;
+  isDoneList?: boolean;
 }) {
   const dueStatus = card.dueDate ? getDueStatus(card.dueDate, card.isDueCompleted) : null;
   const dueClass =
@@ -63,7 +78,11 @@ export function CardBody({
       )}
 
       {/* Title */}
-      <p className="text-[13.5px] font-semibold leading-snug text-text-primary break-words">
+      <p
+        className={`text-[13.5px] font-semibold leading-snug break-words ${
+          isDoneList ? 'line-through text-text-secondary' : 'text-text-primary'
+        }`}
+      >
         {card.title}
       </p>
 
@@ -176,14 +195,20 @@ export function KanbanCard({
   card,
   meta,
   canWrite,
+  isDoneList = false,
   onOpen,
   onDuplicate,
+  onArchive,
+  onDelete,
 }: {
   card: CardEntity;
   meta: CardDisplayMeta;
   canWrite: boolean;
+  isDoneList?: boolean;
   onOpen: (cardId: string) => void;
   onDuplicate?: (cardId: string) => Promise<void>;
+  onArchive?: (cardId: string) => Promise<void>;
+  onDelete?: (cardId: string) => Promise<void>;
 }) {
   const {
     attributes,
@@ -202,6 +227,69 @@ export function KanbanCard({
     },
   });
 
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [menuPos, setMenuPos] = useState<{ top: number; left: number } | null>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  const hasQuickActions = canWrite && Boolean(onDuplicate || onArchive || onDelete);
+
+  useEffect(() => {
+    if (isDragging && menuOpen) {
+      setMenuOpen(false);
+    }
+  }, [isDragging, menuOpen]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+
+    const updatePosition = () => {
+      const trigger = triggerRef.current;
+      if (!trigger) return;
+      const rect = trigger.getBoundingClientRect();
+      const menuWidth = 160;
+      const estimatedMenuHeight = 128;
+      const spaceBelow = window.innerHeight - rect.bottom;
+      const openUpward = spaceBelow < estimatedMenuHeight + 8 && rect.top > estimatedMenuHeight + 8;
+      const top = openUpward ? Math.max(8, rect.top - estimatedMenuHeight - 4) : rect.bottom + 4;
+      const left = Math.max(8, Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 8));
+      setMenuPos({ top, left });
+    };
+
+    updatePosition();
+
+    const onDocMouseDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (
+        menuRef.current &&
+        !menuRef.current.contains(target) &&
+        triggerRef.current &&
+        !triggerRef.current.contains(target)
+      ) {
+        setMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMenuOpen(false);
+      }
+    };
+    const onScrollOrResize = () => {
+      setMenuOpen(false);
+    };
+
+    document.addEventListener('mousedown', onDocMouseDown);
+    document.addEventListener('keydown', onKeyDown);
+    window.addEventListener('scroll', onScrollOrResize, true);
+    window.addEventListener('resize', onScrollOrResize);
+    return () => {
+      document.removeEventListener('mousedown', onDocMouseDown);
+      document.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('scroll', onScrollOrResize, true);
+      window.removeEventListener('resize', onScrollOrResize);
+    };
+  }, [menuOpen]);
+
   const style = {
     transform: CSS.Translate.toString(transform),
     transition,
@@ -216,7 +304,7 @@ export function KanbanCard({
         className="border-2 border-dashed border-border-light bg-surface-subtle/70 p-3 min-h-[68px]"
       >
         <div className="opacity-0 pointer-events-none">
-          <CardBody card={card} meta={meta} />
+          <CardBody card={card} meta={meta} isDoneList={isDoneList} />
         </div>
       </div>
     );
@@ -237,32 +325,106 @@ export function KanbanCard({
           onOpen(card.id);
         }
       }}
-      className={`group relative bg-surface-modal p-3 shadow-block-xs border border-border-light hover:border-brand-primary/70 hover:shadow-block-sm transition-shadow select-none ${
-        canWrite ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
-      }`}
+      className={`group relative p-3 shadow-block-xs border border-border-light hover:border-brand-primary/70 hover:shadow-block-sm transition-shadow select-none ${
+        isDoneList ? 'bg-surface-subtle/90 opacity-75 hover:opacity-100' : 'bg-surface-modal'
+      } ${canWrite ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'}`}
     >
-      {canWrite && onDuplicate && (
+      {hasQuickActions && (
         <button
+          ref={triggerRef}
           type="button"
-          aria-label={`Duplicate ${card.title}`}
-          title="Duplicate card"
+          aria-label={`Card actions for ${card.title}`}
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          title="Card actions"
           onPointerDown={(e) => e.stopPropagation()}
           onMouseDown={(e) => e.stopPropagation()}
           onClick={(e) => {
             e.stopPropagation();
-            void onDuplicate(card.id);
+            setMenuOpen((v) => !v);
           }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ' ') {
               e.stopPropagation();
             }
           }}
-          className="absolute top-2 right-2 z-10 h-7 w-7 inline-flex items-center justify-center border border-border-light bg-surface-modal text-text-secondary hover:text-text-primary hover:border-brand-primary opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 transition-opacity cursor-pointer shadow-block-xs"
+          className={`absolute top-2 right-2 z-10 h-7 w-7 inline-flex items-center justify-center border bg-surface-modal hover:text-text-primary hover:border-brand-primary transition-opacity cursor-pointer shadow-block-xs ${
+            menuOpen
+              ? 'opacity-100 border-brand-primary text-text-primary'
+              : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 border-border-light text-text-secondary'
+          }`}
         >
-          <Copy className="h-3.5 w-3.5" />
+          <MoreHorizontal className="h-3.5 w-3.5" />
         </button>
       )}
-      <CardBody card={card} meta={meta} />
+
+      {menuOpen &&
+        menuPos &&
+        createPortal(
+          <div
+            ref={menuRef}
+            role="menu"
+            aria-label={`Actions for ${card.title}`}
+            style={{ position: 'fixed', top: menuPos.top, left: menuPos.left }}
+            onPointerDown={(e) => e.stopPropagation()}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+            className="w-40 bg-surface-modal shadow-block-lg border border-border-light py-1 z-50"
+          >
+            {onDuplicate && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false);
+                  void onDuplicate(card.id);
+                }}
+                className="w-full h-8 px-3 text-left text-xs font-medium text-text-primary hover:bg-surface-hover inline-flex items-center gap-2 cursor-pointer"
+              >
+                <Copy className="h-3.5 w-3.5 text-text-secondary shrink-0" />
+                <span>Duplicate</span>
+              </button>
+            )}
+            {onArchive && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false);
+                  void onArchive(card.id);
+                }}
+                className="w-full h-8 px-3 text-left text-xs font-medium text-text-primary hover:bg-surface-hover inline-flex items-center gap-2 cursor-pointer"
+              >
+                <Archive className="h-3.5 w-3.5 text-text-secondary shrink-0" />
+                <span>Archive</span>
+              </button>
+            )}
+            {onDelete && (
+              <>
+                {(onDuplicate || onArchive) && (
+                  <div className="border-t border-border-light my-1" />
+                )}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    if (window.confirm(`Delete card "${card.title}"?`)) {
+                      void onDelete(card.id);
+                    }
+                  }}
+                  className="w-full h-8 px-3 text-left text-xs font-medium text-status-danger hover:bg-red-50 inline-flex items-center gap-2 cursor-pointer"
+                >
+                  <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                  <span>Delete</span>
+                </button>
+              </>
+            )}
+          </div>,
+          document.body,
+        )}
+
+      <CardBody card={card} meta={meta} isDoneList={isDoneList} />
     </div>
   );
 }
@@ -270,13 +432,19 @@ export function KanbanCard({
 export function KanbanCardOverlay({
   card,
   meta,
+  isDoneList = false,
 }: {
   card: CardEntity;
   meta: CardDisplayMeta;
+  isDoneList?: boolean;
 }) {
   return (
-    <div className="w-[268px] bg-surface-modal p-3 shadow-block-lg border-2 border-brand-action pointer-events-none">
-      <CardBody card={card} meta={meta} />
+    <div
+      className={`w-[268px] p-3 shadow-block-lg border-2 border-brand-action pointer-events-none ${
+        isDoneList ? 'bg-surface-subtle/95' : 'bg-surface-modal'
+      }`}
+    >
+      <CardBody card={card} meta={meta} isDoneList={isDoneList} />
     </div>
   );
 }

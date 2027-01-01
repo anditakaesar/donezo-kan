@@ -33,7 +33,11 @@ function txDone(tx: IDBTransaction): Promise<void> {
 }
 
 function normalizeSnapshot(snapshot: BoardSnapshot): BoardSnapshot {
+  const listsNeedNormalize = snapshot.lists.some(
+    (l) => typeof l.isDone !== 'boolean' || !l.isDoneHlc || l.isDoneActorId === undefined,
+  );
   if (
+    !listsNeedNormalize &&
     Array.isArray(snapshot.baseCustomFieldGroups) &&
     Array.isArray(snapshot.customFieldGroups) &&
     Array.isArray(snapshot.customFields)
@@ -42,6 +46,14 @@ function normalizeSnapshot(snapshot: BoardSnapshot): BoardSnapshot {
   }
   return {
     ...snapshot,
+    lists: listsNeedNormalize
+      ? snapshot.lists.map((l) => ({
+          ...l,
+          isDone: Boolean(l.isDone),
+          isDoneHlc: l.isDoneHlc ?? l.titleHlc,
+          isDoneActorId: l.isDoneActorId ?? l.titleActorId,
+        }))
+      : snapshot.lists,
     baseCustomFieldGroups: snapshot.baseCustomFieldGroups ?? [],
     customFieldGroups: snapshot.customFieldGroups ?? [],
     customFields: snapshot.customFields ?? [],

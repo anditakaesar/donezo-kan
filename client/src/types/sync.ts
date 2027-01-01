@@ -19,6 +19,7 @@ export type BoardEventType =
   | 'LIST_UPDATED'
   | 'LIST_REBALANCED'
   | 'LIST_DELETED'
+  | 'LIST_CARDS_ARCHIVED'
   | 'CARD_CREATED'
   | 'CARD_DUPLICATED'
   | 'CARD_MOVED'
@@ -65,9 +66,10 @@ export type MutableOpType = Exclude<
 
 export interface OpPayloadMap {
   LIST_CREATED: { listId: string; title: string; color?: string | null; position: number };
-  LIST_UPDATED: { listId: string; title?: string; color?: string | null };
+  LIST_UPDATED: { listId: string; title?: string; color?: string | null; isDone?: boolean };
   LIST_MOVED: { listId: string; position: number };
   LIST_DELETED: { listId: string };
+  LIST_CARDS_ARCHIVED: { listId: string; cardIds: string[] };
 
   CARD_CREATED: {
     cardId: string;

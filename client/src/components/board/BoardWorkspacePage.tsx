@@ -598,6 +598,35 @@ export function BoardWorkspacePage({
     }
   }
 
+  async function handleArchiveCard(cardId: string) {
+    if (!visibleBoard || !canWrite) return;
+    await boardSync.enqueueOp('CARD_ARCHIVED', { cardId });
+    if (selectedCardId === cardId) {
+      closeCard();
+    }
+  }
+
+  async function handleDeleteCard(cardId: string) {
+    if (!visibleBoard || !canWrite) return;
+    await boardSync.enqueueOp('CARD_DELETED', { cardId });
+    if (selectedCardId === cardId) {
+      closeCard();
+    }
+  }
+
+  async function handleToggleListDone(listId: string, isDone: boolean) {
+    if (!visibleBoard || !canWrite) return;
+    await boardSync.enqueueOp('LIST_UPDATED', { listId, isDone });
+  }
+
+  async function handleArchiveListCards(listId: string, cardIds: string[]) {
+    if (!visibleBoard || !canWrite || cardIds.length === 0) return;
+    await boardSync.enqueueOp('LIST_CARDS_ARCHIVED', { listId, cardIds });
+    if (selectedCardId && cardIds.includes(selectedCardId)) {
+      closeCard();
+    }
+  }
+
   // --- @dnd-kit Handlers (Indicator on onDragOver, Single Op on onDragEnd) ---
 
   function computeCardDropTarget(
@@ -1401,12 +1430,16 @@ export function BoardWorkspacePage({
                     onOpenCard={openCard}
                     onCreateCard={handleCreateCard}
                     onDuplicateCard={(cardId) => handleDuplicateCard(cardId)}
+                    onArchiveCard={handleArchiveCard}
+                    onDeleteCard={handleDeleteCard}
                     onRenameList={(listId, title) =>
                       boardSync.enqueueOp('LIST_UPDATED', { listId, title }).then(() => undefined)
                     }
                     onChangeListColor={(listId, color) =>
                       boardSync.enqueueOp('LIST_UPDATED', { listId, color }).then(() => undefined)
                     }
+                    onToggleListDone={handleToggleListDone}
+                    onArchiveListCards={handleArchiveListCards}
                     onDeleteList={(listId) =>
                       boardSync.enqueueOp('LIST_DELETED', { listId }).then(() => undefined)
                     }
@@ -1444,12 +1477,16 @@ export function BoardWorkspacePage({
                     onOpenCard={openCard}
                     onCreateCard={handleCreateCard}
                     onDuplicateCard={(cardId) => handleDuplicateCard(cardId)}
+                    onArchiveCard={handleArchiveCard}
+                    onDeleteCard={handleDeleteCard}
                     onRenameList={(listId, title) =>
                       boardSync.enqueueOp('LIST_UPDATED', { listId, title }).then(() => undefined)
                     }
                     onChangeListColor={(listId, color) =>
                       boardSync.enqueueOp('LIST_UPDATED', { listId, color }).then(() => undefined)
                     }
+                    onToggleListDone={handleToggleListDone}
+                    onArchiveListCards={handleArchiveListCards}
                     onDeleteList={(listId) =>
                       boardSync.enqueueOp('LIST_DELETED', { listId }).then(() => undefined)
                     }
@@ -1542,6 +1579,9 @@ export function BoardWorkspacePage({
             {activeDragCard ? (
               <KanbanCardOverlay
                 card={activeDragCard}
+                isDoneList={Boolean(
+                  visibleBoard?.lists.find((l) => l.id === activeDragCard.listId)?.isDone,
+                )}
                 meta={
                   cardMetaMap.get(activeDragCard.id) ?? {
                     labels: [],

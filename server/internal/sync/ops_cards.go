@@ -790,7 +790,7 @@ func handleCardMoved(ctx context.Context, tx pgx.Tx, oc opContext, raw json.RawM
 	}
 
 	// Canonical lock order: parent target list (FOR SHARE) -> card (FOR UPDATE).
-	parentActive, err := ensureListActiveShareLock(ctx, tx, oc.boardID, p.ListID)
+	parentActive, targetIsDone, err := ensureListActiveShareLockWithDone(ctx, tx, oc.boardID, p.ListID)
 	if err != nil {
 		return opOutcome{}, err
 	}
@@ -840,14 +840,29 @@ func handleCardMoved(ctx context.Context, tx pgx.Tx, oc opContext, raw json.RawM
 	cur.PlacementHLC = oc.hlcWire
 	cur.PlacementActorID = oc.actorID
 
+	dueHLC := rawCard.dueDateHLC
+	autoCompletedDue := false
+	if movedAcrossLists && targetIsDone && cur.DueDate != nil && !cur.IsDueCompleted &&
+		hlc.Wins(oc.packedHLC, oc.actorID, dueHLC, cur.DueDateActorID) {
+		cur.IsDueCompleted = true
+		dueHLC = oc.packedHLC
+		cur.DueDateHLC = oc.hlcWire
+		cur.DueDateActorID = oc.actorID
+		autoCompletedDue = true
+	}
+
 	if err := tx.QueryRow(ctx, `
 		UPDATE cards
 		SET list_id = $1, prev_list_id = $2, position = $3, list_changed_at = $4,
-		    placement_hlc = $5, placement_actor_id = $6, updated_at = $7
-		WHERE id = $8 AND board_id = $9
+		    placement_hlc = $5, placement_actor_id = $6,
+		    is_due_completed = $7, due_date_hlc = $8, due_date_actor_id = $9,
+		    updated_at = $10
+		WHERE id = $11 AND board_id = $12
 		RETURNING updated_at
 	`, cur.ListID, cur.PrevListID, cur.Position, cur.ListChangedAt,
-		oc.packedHLC, oc.actorID, oc.now, cur.ID, oc.boardID).Scan(&cur.UpdatedAt); err != nil {
+		oc.packedHLC, oc.actorID,
+		cur.IsDueCompleted, dueHLC, cur.DueDateActorID,
+		oc.now, cur.ID, oc.boardID).Scan(&cur.UpdatedAt); err != nil {
 		return opOutcome{}, fmt.Errorf("move card: %w", err)
 	}
 
@@ -869,6 +884,15 @@ func handleCardMoved(ctx context.Context, tx pgx.Tx, oc opContext, raw json.RawM
 				"fromListTitle": fromTitle,
 				"toListId":      p.ListID,
 				"toListTitle":   toTitle,
+			},
+		})
+	}
+	if autoCompletedDue {
+		activities = append(activities, stagedActivity{
+			CardID: cur.ID,
+			Action: model.ActivityDueCompletedChanged,
+			Payload: map[string]any{
+				"isCompleted": true,
 			},
 		})
 	}
@@ -1298,18 +1322,24 @@ func maybeRebalanceListCards(ctx context.Context, tx pgx.Tx, boardID, listID uui
 }
 
 func ensureListActiveShareLock(ctx context.Context, tx pgx.Tx, boardID, listID uuid.UUID) (bool, error) {
+	active, _, err := ensureListActiveShareLockWithDone(ctx, tx, boardID, listID)
+	return active, err
+}
+
+func ensureListActiveShareLockWithDone(ctx context.Context, tx pgx.Tx, boardID, listID uuid.UUID) (bool, bool, error) {
 	var deletedAt *time.Time
 	var isArchive bool
+	var isDone bool
 	err := tx.QueryRow(ctx, `
-		SELECT deleted_at, is_archive FROM lists WHERE id = $1 AND board_id = $2 FOR SHARE
-	`, listID, boardID).Scan(&deletedAt, &isArchive)
+		SELECT deleted_at, is_archive, is_done FROM lists WHERE id = $1 AND board_id = $2 FOR SHARE
+	`, listID, boardID).Scan(&deletedAt, &isArchive, &isDone)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
+		return false, false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("share-lock list: %w", err)
+		return false, false, fmt.Errorf("share-lock list: %w", err)
 	}
-	return deletedAt == nil && !isArchive, nil
+	return deletedAt == nil && !isArchive, isDone, nil
 }
 
 func ensureCardActiveShareLock(ctx context.Context, tx pgx.Tx, boardID, cardID uuid.UUID) (bool, error) {

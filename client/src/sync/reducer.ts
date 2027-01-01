@@ -225,6 +225,14 @@ export function applyServerEvent(snapshot: BoardSnapshot, event: BoardEvent): Bo
       return next;
     }
 
+    case 'LIST_CARDS_ARCHIVED': {
+      const cardIds = p.cardIds as string[] | undefined;
+      if (Array.isArray(cardIds) && cardIds.length > 0) {
+        next = removeCardsAndChildren(next, new Set(cardIds));
+      }
+      return next;
+    }
+
     case 'LIST_REBALANCED': {
       const scope = p.scope as string | undefined;
       const positions = (p.positions as PositionedUpdate[] | undefined) ?? [];
@@ -629,6 +637,7 @@ export function entityKindForOpType(opType: MutableOpType): SyncEntityKind {
     case 'LIST_UPDATED':
     case 'LIST_MOVED':
     case 'LIST_DELETED':
+    case 'LIST_CARDS_ARCHIVED':
       return 'list';
     case 'CARD_CREATED':
     case 'CARD_DUPLICATED':
@@ -833,6 +842,7 @@ function applyOptimisticOp(state: BoardSnapshot, op: OutboxOp): BoardSnapshot {
         boardId: op.boardId,
         title: p.title,
         color: p.color ?? null,
+        isDone: false,
         position: p.position,
         placementHlc: op.hlc,
         placementActorId: actorId,
@@ -840,6 +850,8 @@ function applyOptimisticOp(state: BoardSnapshot, op: OutboxOp): BoardSnapshot {
         titleActorId: actorId,
         colorHlc: op.hlc,
         colorActorId: actorId,
+        isDoneHlc: op.hlc,
+        isDoneActorId: actorId,
         createdAt: nowIso,
         updatedAt: nowIso,
         deletedAt: null,
@@ -861,6 +873,9 @@ function applyOptimisticOp(state: BoardSnapshot, op: OutboxOp): BoardSnapshot {
                 color: p.color !== undefined ? p.color : l.color,
                 colorHlc: p.color !== undefined ? op.hlc : l.colorHlc,
                 colorActorId: p.color !== undefined ? actorId : l.colorActorId,
+                isDone: p.isDone !== undefined ? p.isDone : l.isDone,
+                isDoneHlc: p.isDone !== undefined ? op.hlc : l.isDoneHlc,
+                isDoneActorId: p.isDone !== undefined ? actorId : l.isDoneActorId,
                 updatedAt: nowIso,
               }
             : l,
@@ -891,6 +906,11 @@ function applyOptimisticOp(state: BoardSnapshot, op: OutboxOp): BoardSnapshot {
     case 'LIST_DELETED': {
       const p = op.payload as OpPayloadMap['LIST_DELETED'];
       return removeListAndChildren(state, p.listId);
+    }
+
+    case 'LIST_CARDS_ARCHIVED': {
+      const p = op.payload as OpPayloadMap['LIST_CARDS_ARCHIVED'];
+      return removeCardsAndChildren(state, new Set(p.cardIds));
     }
 
     case 'CARD_CREATED': {
@@ -1116,26 +1136,34 @@ function applyOptimisticOp(state: BoardSnapshot, op: OutboxOp): BoardSnapshot {
 
     case 'CARD_MOVED': {
       const p = op.payload as OpPayloadMap['CARD_MOVED'];
-      if (!state.lists.some((l) => l.id === p.listId)) {
+      const targetList = state.lists.find((l) => l.id === p.listId);
+      if (!targetList) {
         return state;
       }
       return {
         ...state,
         cards: sortCards(
-          state.cards.map((c) =>
-            c.id === p.cardId
-              ? {
-                  ...c,
-                  prevListId: c.listId !== p.listId ? c.listId : c.prevListId,
-                  listChangedAt: c.listId !== p.listId ? nowIso : c.listChangedAt,
-                  listId: p.listId,
-                  position: p.position,
-                  placementHlc: op.hlc,
-                  placementActorId: actorId,
-                  updatedAt: nowIso,
-                }
-              : c,
-          ),
+          state.cards.map((c) => {
+            if (c.id !== p.cardId) {
+              return c;
+            }
+            const movedAcrossLists = c.listId !== p.listId;
+            const autoCompleteDue =
+              movedAcrossLists && targetList.isDone && Boolean(c.dueDate) && !c.isDueCompleted;
+            return {
+              ...c,
+              prevListId: movedAcrossLists ? c.listId : c.prevListId,
+              listChangedAt: movedAcrossLists ? nowIso : c.listChangedAt,
+              listId: p.listId,
+              position: p.position,
+              placementHlc: op.hlc,
+              placementActorId: actorId,
+              isDueCompleted: autoCompleteDue ? true : c.isDueCompleted,
+              dueDateHlc: autoCompleteDue ? op.hlc : c.dueDateHlc,
+              dueDateActorId: autoCompleteDue ? actorId : c.dueDateActorId,
+              updatedAt: nowIso,
+            };
+          }),
         ),
       };
     }

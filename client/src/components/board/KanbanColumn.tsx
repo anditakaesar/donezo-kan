@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react';
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { MoreHorizontal, Plus, Trash2, X } from 'lucide-react';
+import { Archive, CheckCircle2, MoreHorizontal, Plus, Trash2, X } from 'lucide-react';
 import type { CardEntity, ListEntity } from '../../types/board';
 import { LIST_COLOR_PRESETS, getListPreset } from '../../ui/presets';
 import { CardBody, KanbanCard, type CardDisplayMeta } from './KanbanCard';
@@ -39,8 +39,12 @@ export function KanbanColumn({
   onOpenCard,
   onCreateCard,
   onDuplicateCard,
+  onArchiveCard,
+  onDeleteCard,
   onRenameList,
   onChangeListColor,
+  onToggleListDone,
+  onArchiveListCards,
   onDeleteList,
 }: {
   list: ListEntity;
@@ -52,8 +56,12 @@ export function KanbanColumn({
   onOpenCard: (cardId: string) => void;
   onCreateCard: (listId: string, title: string) => Promise<void>;
   onDuplicateCard?: (cardId: string) => Promise<void>;
+  onArchiveCard?: (cardId: string) => Promise<void>;
+  onDeleteCard?: (cardId: string) => Promise<void>;
   onRenameList: (listId: string, title: string) => Promise<void>;
   onChangeListColor: (listId: string, color: string | null) => Promise<void>;
+  onToggleListDone: (listId: string, isDone: boolean) => Promise<void>;
+  onArchiveListCards: (listId: string, cardIds: string[]) => Promise<void>;
   onDeleteList: (listId: string) => Promise<void>;
 }) {
   const preset = getListPreset(list.color);
@@ -148,7 +156,11 @@ export function KanbanColumn({
           <div className="space-y-2.5">
             {cards.map((card) => (
               <div key={card.id} className="p-3 border border-transparent">
-                <CardBody card={card} meta={cardMetaMap.get(card.id) ?? EMPTY_META} />
+                <CardBody
+                  card={card}
+                  meta={cardMetaMap.get(card.id) ?? EMPTY_META}
+                  isDoneList={list.isDone}
+                />
               </div>
             ))}
           </div>
@@ -215,6 +227,15 @@ export function KanbanColumn({
           <span className="text-xs font-medium text-text-secondary tabular-nums shrink-0">
             {cards.length}
           </span>
+          {list.isDone && (
+            <span
+              title="Done list — cards moved here are marked completed and can be bulk-archived"
+              className="inline-flex items-center gap-1 border border-emerald-300 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-800 shrink-0"
+            >
+              <CheckCircle2 className="h-3 w-3" />
+              <span>Done</span>
+            </span>
+          )}
         </div>
 
         {canWrite && (
@@ -240,6 +261,46 @@ export function KanbanColumn({
                 >
                   Rename list
                 </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    void onToggleListDone(list.id, !list.isDone);
+                  }}
+                  className="w-full h-8 px-3 text-left text-xs font-medium text-text-primary hover:bg-surface-hover inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <CheckCircle2
+                    className={`h-3.5 w-3.5 shrink-0 ${
+                      list.isDone ? 'text-emerald-700' : 'text-text-secondary'
+                    }`}
+                  />
+                  <span>{list.isDone ? 'Unmark as Done list' : 'Mark as Done list'}</span>
+                </button>
+
+                {list.isDone && cards.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      const label = cards.length === 1 ? 'card' : 'cards';
+                      if (
+                        window.confirm(
+                          `Archive all ${cards.length} ${label} in "${list.title}"?`,
+                        )
+                      ) {
+                        void onArchiveListCards(
+                          list.id,
+                          cards.map((c) => c.id),
+                        );
+                      }
+                    }}
+                    className="w-full h-8 px-3 text-left text-xs font-medium text-text-primary hover:bg-surface-hover inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Archive className="h-3.5 w-3.5 text-text-secondary shrink-0" />
+                    <span>Archive all cards ({cards.length})</span>
+                  </button>
+                )}
 
                 <div className="px-3 py-2 border-y border-border-light my-1">
                   <p className="text-[10px] font-semibold uppercase tracking-wider text-text-muted mb-2">
@@ -297,8 +358,11 @@ export function KanbanColumn({
                   card={card}
                   meta={meta}
                   canWrite={canWrite}
+                  isDoneList={list.isDone}
                   onOpen={onOpenCard}
                   onDuplicate={onDuplicateCard}
+                  onArchive={onArchiveCard}
+                  onDelete={onDeleteCard}
                 />
               </Fragment>
             );
@@ -391,11 +455,26 @@ export function KanbanColumnOverlay({
         <span className="text-xs font-medium text-text-secondary tabular-nums shrink-0">
           {cards.length}
         </span>
+        {list.isDone && (
+          <span className="inline-flex items-center gap-1 border border-emerald-300 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-800 shrink-0">
+            <CheckCircle2 className="h-3 w-3" />
+            <span>Done</span>
+          </span>
+        )}
       </div>
       <div className="space-y-2.5 overflow-hidden">
         {cards.slice(0, 6).map((card) => (
-          <div key={card.id} className="bg-surface-modal p-3 shadow-block-xs border border-border-light">
-            <CardBody card={card} meta={cardMetaMap.get(card.id) ?? EMPTY_META} />
+          <div
+            key={card.id}
+            className={`p-3 shadow-block-xs border border-border-light ${
+              list.isDone ? 'bg-surface-subtle/90 opacity-75' : 'bg-surface-modal'
+            }`}
+          >
+            <CardBody
+              card={card}
+              meta={cardMetaMap.get(card.id) ?? EMPTY_META}
+              isDoneList={list.isDone}
+            />
           </div>
         ))}
         {cards.length > 6 && (

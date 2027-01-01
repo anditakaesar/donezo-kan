@@ -69,6 +69,7 @@ const (
 	EventListUpdated         BoardEventType = "LIST_UPDATED"
 	EventListRebalanced      BoardEventType = "LIST_REBALANCED"
 	EventListDeleted         BoardEventType = "LIST_DELETED"
+	EventListCardsArchived   BoardEventType = "LIST_CARDS_ARCHIVED"
 	EventCardCreated         BoardEventType = "CARD_CREATED"
 	EventCardDuplicated      BoardEventType = "CARD_DUPLICATED"
 	EventCardMoved           BoardEventType = "CARD_MOVED"
@@ -200,6 +201,7 @@ type List struct {
 	BoardID          uuid.UUID  `json:"boardId"`
 	Title            string     `json:"title"`
 	Color            *string    `json:"color,omitempty"`
+	IsDone           bool       `json:"isDone"`
 	Position         float64    `json:"position"`
 	PlacementHLC     string     `json:"placementHlc"`
 	PlacementActorID string     `json:"placementActorId"`
@@ -207,6 +209,8 @@ type List struct {
 	TitleActorID     string     `json:"titleActorId"`
 	ColorHLC         string     `json:"colorHlc"`
 	ColorActorID     string     `json:"colorActorId"`
+	IsDoneHLC        string     `json:"isDoneHlc"`
+	IsDoneActorID    string     `json:"isDoneActorId"`
 	CreatedAt        time.Time  `json:"createdAt"`
 	UpdatedAt        time.Time  `json:"updatedAt"`
 	DeletedAt        *time.Time `json:"deletedAt,omitempty"`

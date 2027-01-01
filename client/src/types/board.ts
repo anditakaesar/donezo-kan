@@ -5,6 +5,7 @@ export interface ListEntity {
   boardId: string;
   title: string;
   color?: string | null;
+  isDone: boolean;
   position: number;
   placementHlc: string;
   placementActorId: string;
@@ -12,6 +13,8 @@ export interface ListEntity {
   titleActorId: string;
   colorHlc: string;
   colorActorId: string;
+  isDoneHlc: string;
+  isDoneActorId: string;
   createdAt: string;
   updatedAt: string;
   deletedAt?: string | null;
