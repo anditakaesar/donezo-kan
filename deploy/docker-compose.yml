@@ -1,6 +1,6 @@
 services:
   migrate:
-    image: ${DONEZO_IMAGE:-ghcr.io/anditakaesar/donezo-kan}:${APP_VERSION:-v0.3.0}
+    image: ${DONEZO_IMAGE:-ghcr.io/anditakaesar/donezo-kan}:${APP_VERSION:-v0.4.0}
     container_name: donezo_kanban_migrate
     restart: "no"
     user: "${APP_UID:-1000}:${APP_GID:-1000}"
@@ -15,7 +15,7 @@ services:
       - internal
 
   app:
-    image: ${DONEZO_IMAGE:-ghcr.io/anditakaesar/donezo-kan}:${APP_VERSION:-v0.3.0}
+    image: ${DONEZO_IMAGE:-ghcr.io/anditakaesar/donezo-kan}:${APP_VERSION:-v0.4.0}
     container_name: donezo_kanban
     restart: unless-stopped
     user: "${APP_UID:-1000}:${APP_GID:-1000}"

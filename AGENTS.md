@@ -9,7 +9,7 @@ This file documents the repository layout, non-negotiable architecture/security/
 - **`server/`** — Go 1.27+ backend compiled into a single binary (`./bin/kanban-server`) serving REST API, multiplexed WebSockets (`GET /ws`), and the embedded Vite SPA.
   - `cmd/server/main.go`: Entrypoint (`serve`, `migrate`, `bootstrap-admin`, `version`, `healthcheck`).
   - `internal/version/`: Single-source release `Version` var (injected via `-ldflags`, falling back to repo root `VERSION` file).
-  - `migrations/`: Embedded versioned SQL migrations (`goose`), currently `00001`–`00010`.
+  - `migrations/`: Embedded versioned SQL migrations (`goose`), currently `00001`–`00011`.
   - `internal/config/`: Typed env-var loading & validation (`LoadFromEnv`).
   - `internal/db/`: `pgxpool` connection setup, transaction helper (`WithTx`), `goose` runner.
   - `internal/crypto/`: Argon2id OWASP password hashing + timing-safe `DummyVerifyPassword`, 32-byte CSPRNG opaque token generation & SHA-256 hashing.

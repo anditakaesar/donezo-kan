@@ -1,5 +1,24 @@
 # Release Notes
 
+## v0.4.0 (2027-01-01)
+
+Card quick-action pop-up menu, Done lists with automatic due-date completion and atomic bulk archiving, and repository documentation cleanup.
+
+### New Features & UX Improvements
+- **Card Quick-Action Pop-up Menu (`KanbanCard`)**: Replaced the hover/focus `Duplicate` icon button on Kanban cards with a `...` menu button opening a portal-rendered blocky pop-up menu with **Duplicate**, **Archive**, and **Delete** (with confirmation). Automatically flips near the bottom of the viewport and closes cleanly on outside click, `Escape`, scroll, resize, or drag start.
+- **Done Lists & Visual Completion Cue (`KanbanColumn`, `KanbanCard`)**: Any list (multiple per board supported) can now be marked as a **Done** list via the list `...` menu (`Mark as Done list` / `Unmark as Done list`), displaying a blocky `Done` badge in the column header. Cards inside a Done list render with a toned-down surface and crossed-out title derived purely from the list's `isDone` state.
+- **Auto-Complete Due Dates on Move into Done Lists**: Moving a card with an incomplete due date across lists into a Done list automatically sets `isDueCompleted = true` (with LWW timestamp updates and a `DUE_COMPLETED_CHANGED` card activity entry) on both the optimistic client reducer and the server sync engine, while leaving `isDueCompleted` untouched when moving out.
+- **Atomic Bulk Archive for Done Lists (`LIST_CARDS_ARCHIVED`)**: Done lists with active cards expose **Archive all cards (N)** in the list `...` menu (with confirmation). Backed by a single atomic `LIST_CARDS_ARCHIVED` sync operation accepting explicit `{ listId, cardIds }` (deduplicated, max 500) so concurrently moved cards are never archived by mistake, recording `CARD_ARCHIVED` activity entries in one transaction.
+
+### Maintenance & Housekeeping
+- **Removed Outdated v1 UI Design Artifacts (`docs/ui/`)**: Removed 51 stale FigCraft v1 design files, generated previews, and handoff docs that had diverged from the current feature set. Authoritative UI design rules remain documented in `AGENTS.md`.
+- **Funding Configuration**: Added `.github/FUNDING.yml` for Ko-fi sponsorship support.
+
+### Database Migrations Added
+- `00011_list_done_and_bulk_archive.sql` — Adds `'LIST_CARDS_ARCHIVED'` to the `board_event_type` enum and adds per-field LWW columns (`is_done`, `is_done_hlc`, `is_done_actor_id`) to `lists` with baseline backfill (fully reversible).
+
+---
+
 ## v0.3.0 (2026-12-29)
 
 Seamless rich Markdown card descriptions, 1-click offline-first card duplication, per-user project arrangement & pinning, and Kanban drag-and-drop fixes.
